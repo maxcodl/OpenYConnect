@@ -1,0 +1,67 @@
+# OpenYConnect
+
+Open-source Android companion app for Yamaha motorcycles with the Y-Connect Bluetooth unit (CCU). It talks to the bike directly over BLE, with no Yamaha account or servers. Built and tested on a Yamaha R15M.
+
+> Unofficial. Not affiliated with or endorsed by Yamaha Motor. Use at your own risk.
+
+## Features
+
+- **Live dashboard**: RPM, speed, gear, coolant and intake temperature, battery voltage, throttle, fuel flow, economy, engine load, ignition timing, odometer. Rearrangeable widgets.
+- **Trips**: recorded automatically while the engine runs, with distance, fuel used, economy, max speed/RPM and a GPS trace on a map.
+- **Fuel**: log fill-ups, estimated fuel left in the tank, low-fuel warning on the phone and the dash, monthly and yearly history.
+- **Maintenance**: engine oil, oil filter, chain, air filter, swingarm grease, coolant and brake fluid. Each item is due by km or days, whichever comes first. You get a progress bar for each item, a full-screen warning, and a phone and dash notification when an item becomes due soon or overdue. Items and intervals can be edited.
+- **On the dash**: caller names, messages, turn-by-turn navigation (Google Maps or OpenStreetMap), music, phone battery and signal, weather.
+- **Riding helpers**: auto-reply SMS when you reject a call with the handlebar button, saved parking spot, home screen navigation widget.
+- **Bike info**: VIN, ECU software, ECU hours and key-on count read from the bike.
+- **Backup and restore** to a JSON file.
+- **Customization**: palettes, light/dark/AMOLED modes, wallpaper backgrounds, glass panels, gauge styles.
+
+## Pairing
+
+1. Find the QR code on your bike's Y-Connect module (the same one the official app scans).
+2. In OpenYConnect, tap **Pair your bike** on the Ride tab, then **Scan QR code**. The unit ID and passkey are read from the QR and stored only on your phone.
+3. Turn the ignition on and tap Connect. Later connections happen automatically.
+
+The official Y-Connect app must not be connected to the bike at the same time.
+
+## Requirements
+
+- Android 12 (API 31) or newer
+- A bike with a Yamaha Y-Connect unit (tested: R15M)
+
+Permissions: Bluetooth (connect to the bike), location (trip traces, parking, navigation), notifications and notification access (forward calls, messages and maps to the dash), phone, contacts, call log and SMS (caller names, call control, auto-reply). Everything stays on the device.
+
+## Build
+
+Requires JDK 17+ and the Android SDK.
+
+```
+./gradlew :app:assembleDebug          # debug APK in app/build/outputs/apk/debug
+./gradlew :app:testDebugUnitTest      # unit tests
+```
+
+On Windows PowerShell use `.\gradlew`.
+
+Release signing is optional. Set these in `local.properties` (or as environment variables):
+
+| local.properties    | Environment         |
+|---------------------|---------------------|
+| `keystore.path`     | `KEYSTORE_FILE`     |
+| `keystore.password` | `KEYSTORE_PASSWORD` |
+| `key.alias`         | `KEY_ALIAS`         |
+| `key.password`      | `KEY_PASSWORD`      |
+
+## Project layout
+
+```
+app/src/main/java/org/openyconnect/
+  ble/BikeLink.kt     BLE connection (Nordic UART service)
+  protocol/           frame format, pairing, telemetry decoding, navigation, music,
+                      notifications, weather, fuel log, maintenance (pure Kotlin, unit tested)
+  BikeService.kt      foreground service: link, trip recording, warnings
+  ui/                 Jetpack Compose screens and components
+```
+
+## Contributing
+
+Issues and pull requests are welcome. Never post your bike's QR code, passkey or VIN in issues, logs or test data.

@@ -158,12 +158,13 @@ class FrameTest {
     }
 
     @Test fun oilDueByKmOrTime() {
-        // Changed at 7000 km on day 100, every 3000 km / 6 months.
-        val ok = Oil.status(8000.0, 7000.0, 100, 3000, 6, 130)
-        assertEquals(2000.0, ok.kmLeft!!, 0.01); assertFalse(ok.soon)
-        assertTrue(Oil.status(9800.0, 7000.0, 100, 3000, 6, 130).soon)   // 93 % of distance
-        assertTrue(Oil.status(7100.0, 7000.0, 100, 3000, 6, 300).overdue) // 200 days > 182
-        assertEquals(0.0, Oil.status(null, 7000.0, 100, 3000, 6, 100).used, 0.0)
+        // Changed at 7000 km on day 100, every 3000 km / 182 days.
+        val oil = Maintenance.Item(1, "Engine oil", 3000, 182, 7000.0, 100)
+        val ok = Maintenance.status(oil, 8000.0, 130)!!
+        assertEquals(2000.0, ok.kmLeft!!, 0.01); assertEquals(0, ok.level)
+        assertEquals(1, Maintenance.status(oil, 9800.0, 130)!!.level)   // 93 % of distance
+        assertEquals(2, Maintenance.status(oil, 7100.0, 300)!!.level)   // 200 days > 182
+        assertEquals(0.0, Maintenance.status(oil, null, 100)!!.used, 0.0)
     }
 
     @Test fun tripTrackRoundTrip() {

@@ -58,7 +58,7 @@ object Maintenance {
         if (oilOdo < 0) return defaults
         val days = (oilEveryMonths * 30.44).toInt()
         return defaults.map {
-            if (it.id <= 2) it.copy(everyKm = oilEveryKm, everyDays = if (it.id == 1) days else 0, lastOdo = oilOdo, lastDay = oilDay) else it
+            if (it.id <= 2) it.copy(everyKm = oilEveryKm, everyDays = if (it.id == 1L) days else 0, lastOdo = oilOdo, lastDay = oilDay) else it
         }
     }
 
