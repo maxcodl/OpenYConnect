@@ -1,8 +1,8 @@
 # OpenYConnect
 
 [![Android 12+](https://img.shields.io/badge/Android-12%2B-3DDC84?logo=android&logoColor=white)](https://developer.android.com/about/versions/12)
-[![GitHub Release](https://img.shields.io/github/v/release/maxcodl/OpenYConnnect?include_prereleases)](https://github.com/maxcodl/OpenYConnnect/releases)
-[![Build](https://img.shields.io/github/actions/workflow/status/maxcodl/OpenYConnnect/release.yml?label=build)](https://github.com/maxcodl/OpenYConnnect/actions/workflows/release.yml)
+[![GitHub Release](https://img.shields.io/github/v/release/maxcodl/OpenYConnect?include_prereleases)](https://github.com/maxcodl/OpenYConnect/releases)
+[![Build](https://img.shields.io/github/actions/workflow/status/maxcodl/OpenYConnect/release.yml?label=build)](https://github.com/maxcodl/OpenYConnect/actions/workflows/release.yml)
 
 Open-source Android companion app for Yamaha motorcycles with the Y-Connect Bluetooth unit (CCU). It talks to the bike directly over BLE, with no Yamaha account or servers. Built and tested on a Yamaha R15M.
 
