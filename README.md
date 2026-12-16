@@ -1,8 +1,21 @@
 # OpenYConnect
 
+[![Android 12+](https://img.shields.io/badge/Android-12%2B-3DDC84?logo=android&logoColor=white)](https://developer.android.com/about/versions/12)
+[![GitHub Release](https://img.shields.io/github/v/release/maxcodl/OpenYConnnect?include_prereleases)](https://github.com/maxcodl/OpenYConnnect/releases)
+[![Build](https://img.shields.io/github/actions/workflow/status/maxcodl/OpenYConnnect/release.yml?label=build)](https://github.com/maxcodl/OpenYConnnect/actions/workflows/release.yml)
+
 Open-source Android companion app for Yamaha motorcycles with the Y-Connect Bluetooth unit (CCU). It talks to the bike directly over BLE, with no Yamaha account or servers. Built and tested on a Yamaha R15M.
 
 > Unofficial. Not affiliated with or endorsed by Yamaha Motor. Use at your own risk.
+
+## Screenshots
+
+<p align="center">
+  <img src="docs/screenshots/dashboard.png" alt="Live dashboard" width="23%">
+  <img src="docs/screenshots/trips.png" alt="Trips" width="23%">
+  <img src="docs/screenshots/maintenance.png" alt="Maintenance" width="23%">
+  <img src="docs/screenshots/dash.png" alt="Bike dash" width="23%">
+</p>
 
 ## Features
 
@@ -27,9 +40,20 @@ The official Y-Connect app must not be connected to the bike at the same time.
 ## Requirements
 
 - Android 12 (API 31) or newer
-- A bike with a Yamaha Y-Connect unit (tested: R15M)
+- A bike with a Yamaha Y-Connect unit (see [Supported Motorcycles](#supported-motorcycles))
 
 Permissions: Bluetooth (connect to the bike), location (trip traces, parking, navigation), notifications and notification access (forward calls, messages and maps to the dash), phone, contacts, call log and SMS (caller names, call control, auto-reply). Everything stays on the device.
+
+## Supported Motorcycles
+
+| Model | CCU module | Status | Notes |
+|-------|------------|--------|-------|
+| Yamaha YZF-R15M | Y-Connect CCU (factory) | Verified | Development and test bike. |
+| Yamaha YZF-R15 V4 / R15S | Y-Connect CCU on Y-Connect variants | Expected | Same platform as the R15M. Not tested. |
+| Yamaha MT-15 V2 | Y-Connect CCU on Y-Connect variants | Expected | Not tested. |
+| Yamaha FZ-X / Aerox 155 / RayZR | Y-Connect CCU on Y-Connect variants | Untested | Dash and telemetry fields may differ. |
+
+Tested another Y-Connect bike? Open an issue with the model and what worked (no QR code, passkey or VIN).
 
 ## Build
 
@@ -50,6 +74,17 @@ Release signing is optional. Set these in `local.properties` (or as environment 
 | `keystore.password` | `KEYSTORE_PASSWORD` |
 | `key.alias`         | `KEY_ALIAS`         |
 | `key.password`      | `KEY_PASSWORD`      |
+
+## Architecture
+
+```mermaid
+flowchart LR
+    CCU[Yamaha CCU] <-- BLE UART --> Link[BikeLink]
+    Link <--> Codec[Protocol Codec]
+    Codec <--> Service["BikeService (Foreground Service)"]
+    Service <--> UI[Jetpack Compose UI]
+    Phone["Phone (Maps / Calls / Media / Weather)"] --> Service
+```
 
 ## Project layout
 
