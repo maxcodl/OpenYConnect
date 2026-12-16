@@ -1,0 +1,30 @@
+.gradle/
+build/
+app/build/
+local.properties
+
+# Phone backups: contain pairing passkey, trips, location
+backups/
+
+# Local tooling, notes and research dumps (not part of the app)
+.kotlin/
+.vscode/
+.idea/
+.claude/
+.codex/
+.github/copilot-instructions.md
+CLAUDE.md
+CLAUDE.md.backup
+AGENTS.md
+graphify-out/
+previous_chat.md
+repomix-output.xml
+YCONNECT_CONTEXT.md
+OpenYConnect-*.txt
+*.log
+*.jar
+!gradle/wrapper/gradle-wrapper.jar
+*.png
+!app/src/**/*.png
+*.jks
+*.keystore

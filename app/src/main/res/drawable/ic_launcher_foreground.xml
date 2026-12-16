@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" 
+    android:viewportWidth="108" android:viewportHeight="108">
+    <group>
+        <!-- Ultra-safe shrunk radius (20dp) -->
+        <path 
+            android:pathData="M 39.8,68.2 A 20,20 0 1,1 74,54" 
+            android:strokeColor="#FFFFFFFF" 
+            android:strokeWidth="5" 
+            android:strokeLineCap="butt" />
+            
+        <path 
+            android:pathData="M 74,54 A 20,20 0 0,1 68.2,68.2" 
+            android:strokeColor="#FFFF3B30" 
+            android:strokeWidth="5" 
+            android:strokeLineCap="butt" />
+            
+        <!-- 2.5dp radius caps for the 5dp stroke -->
+        <path 
+            android:pathData="M 39.8,65.7 a 2.5,2.5 0 1,1 0,5 a 2.5,2.5 0 1,1 0,-5" 
+            android:fillColor="#FFFFFFFF" />
+        <path 
+            android:pathData="M 68.2,65.7 a 2.5,2.5 0 1,1 0,5 a 2.5,2.5 0 1,1 0,-5" 
+            android:fillColor="#FFFF3B30" />
+            
+        <!-- Mini Y -->
+        <path 
+            android:pathData="M 48,48 L 54,54 L 60,48 M 54,54 L 54,61" 
+            android:strokeColor="#FFFFFFFF" 
+            android:strokeWidth="5" 
+            android:strokeLineCap="round" 
+            android:strokeLineJoin="round" />
+    </group>
+</vector>

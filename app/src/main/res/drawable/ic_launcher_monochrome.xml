@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Themed (Monet) icon: same geometry as ic_launcher_foreground, one colour. The redline stays a separate arc, so the silhouette matches. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <group>
+        <path
+            android:pathData="M 39.8,68.2 A 20,20 0 1,1 74,54"
+            android:strokeColor="#FFFFFFFF"
+            android:strokeWidth="5" />
+        <path
+            android:pathData="M 74,54 A 20,20 0 0,1 68.2,68.2"
+            android:strokeColor="#FFFFFFFF"
+            android:strokeAlpha="0.6"
+            android:strokeWidth="5" />
+        <path
+            android:pathData="M 39.8,65.7 a 2.5,2.5 0 1,1 0,5 a 2.5,2.5 0 1,1 0,-5"
+            android:fillColor="#FFFFFFFF" />
+        <path
+            android:pathData="M 68.2,65.7 a 2.5,2.5 0 1,1 0,5 a 2.5,2.5 0 1,1 0,-5"
+            android:fillColor="#FFFFFFFF"
+            android:fillAlpha="0.6" />
+        <path
+            android:pathData="M 48,48 L 54,54 L 60,48 M 54,54 L 54,61"
+            android:strokeColor="#FFFFFFFF"
+            android:strokeWidth="5"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+    </group>
+</vector>

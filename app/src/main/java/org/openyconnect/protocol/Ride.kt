@@ -1,0 +1,139 @@
+package org.openyconnect.protocol
+
+/** Numeric snapshot of the live stream (6B 0001/0048, 6C 023E). Offsets as in [Decode]. */
+data class Telemetry(
+    val rpm: Int = 0,
+    val kmh: Int = 0,
+    val throttlePct: Double = 0.0,
+    val coolant: Int? = null,
+    val intake: Int? = null,
+    val volts: Double = 0.0,
+    val loadPct: Double = 0.0,
+    val fuelMlPerS: Double = 0.0,
+    val ignDeg: Int = 0,
+    val mapKpa: Double = 0.0,
+    val odoKm: Double? = null,
+    val fresh: Boolean = false, // true once any 0001 arrived this session
+) {
+    val engineOn get() = rpm > 0
+    val gear get() = Decode.gear(rpm, kmh, if (throttlePct > 0) 1 else 0)
+    val fuelLph get() = fuelMlPerS * 3.6
+    /** Instant economy; null while stopped or fuel cut (coasting reads as infinite). */
+    val kmPerL get() = if (kmh >= 5 && fuelLph > 0.05) kmh / fuelLph else null
+
+    fun update(f: Frame): Telemetry {
+        var t = this
+        for (l in f.locals) {
+            val d = l.data
+            fun b(o: Int) = d[o].toInt() and 0xFF
+            t = when (l.id) {
+                0x0001 -> if (d.size < 33) t else t.copy(
+                    rpm = (b(0) shl 8) or b(1), kmh = b(2), throttlePct = b(8) * 125.0 / 256,
+                    coolant = b(14) - 30, intake = b(15) - 30, volts = b(6) * 18.75 / 256,
+                    loadPct = b(27) * 100.0 / 255, ignDeg = b(4) - 30, mapKpa = b(16) * 127.0 / 256, fresh = true,
+                )
+                0x023E -> if (d.size < 2) t else t.copy(fuelMlPerS = ((b(0) shl 8) or b(1)) / 100.0)
+                0x0048 -> if (d.size < 4) t else t.copy(odoKm = d.take(4).fold(0L) { a, x -> (a shl 8) or (x.toLong() and 0xFF) } / 10.0)
+                else -> t
+            }
+        }
+        return t
+    }
+}
+
+/**
+ * One recorded ride. trace = [seconds from start, km/h, rpm, coolant] every [TripRecorder.TRACE_S] s;
+ * track = [seconds from start, lat × 1e5, lon × 1e5] GPS fixes; rating = rider's 0-5 stars.
+ */
+data class Trip(
+    val start: Long, val end: Long,
+    val distanceKm: Double, val fuelMl: Double,
+    val engineS: Double, val movingS: Double,
+    val maxKmh: Int, val maxRpm: Int, val maxCoolant: Int,
+    val odoStart: Double?,
+    val trace: List<IntArray> = emptyList(),
+    val track: List<IntArray> = emptyList(),
+    val rating: Int = 0,
+) {
+    val kmPerL get() = if (fuelMl > 1) distanceKm / (fuelMl / 1000) else null
+    val avgKmh get() = if (movingS > 0) distanceKm / (movingS / 3600) else 0.0
+}
+
+/**
+ * Integrates samples into a [Trip]. Distance comes from the odometer when it moved (0.1 km steps)
+ * and from speed × time otherwise; fuel = ∫ 023E dt (matches the ECU's own F701 trip counter).
+ */
+class TripRecorder(private val startMs: Long) {
+    companion object { const val TRACE_S = 5; const val MAX_GAP_S = 2.0 }
+
+    private var lastMs = startMs
+    private var speedKm = 0.0
+    private var fuelMl = 0.0
+    private var engineS = 0.0
+    private var movingS = 0.0
+    private var maxKmh = 0
+    private var maxRpm = 0
+    private var maxCoolant = 0
+    private var odoStart: Double? = null
+    private var odoLast: Double? = null
+    private var nextTrace = 0
+    private val trace = ArrayList<IntArray>()
+    private val track = ArrayList<IntArray>()
+
+    /** GPS fix while riding (the service already filters to a few metres / seconds apart). */
+    fun fix(lat: Double, lon: Double, nowMs: Long) {
+        track += intArrayOf(((nowMs - startMs) / 1000).toInt(), Math.round(lat * 1e5).toInt(), Math.round(lon * 1e5).toInt())
+    }
+
+    fun sample(t: Telemetry, nowMs: Long) {
+        if (!t.fresh) return
+        // Gaps (link drop, app paused) would integrate stale values: cap each step.
+        val dt = ((nowMs - lastMs) / 1000.0).coerceIn(0.0, MAX_GAP_S)
+        lastMs = nowMs
+        if (t.engineOn) { engineS += dt; fuelMl += t.fuelMlPerS * dt }
+        if (t.kmh > 0) movingS += dt
+        speedKm += t.kmh * dt / 3600
+        maxKmh = maxOf(maxKmh, t.kmh); maxRpm = maxOf(maxRpm, t.rpm); maxCoolant = maxOf(maxCoolant, t.coolant ?: 0)
+        t.odoKm?.let { if (odoStart == null) odoStart = it; odoLast = it }
+        val s = ((nowMs - startMs) / 1000).toInt()
+        if (s >= nextTrace) { trace += intArrayOf(s, t.kmh, t.rpm, t.coolant ?: 0); nextTrace = s + TRACE_S }
+    }
+
+    fun snapshot(nowMs: Long = lastMs, withTrace: Boolean = false): Trip {
+        val odo = (odoLast ?: 0.0) - (odoStart ?: 0.0)
+        return Trip(startMs, nowMs, if (odo > 0) odo else speedKm, fuelMl, engineS, movingS,
+            maxKmh, maxRpm, maxCoolant, odoStart, if (withTrace) trace.toList() else emptyList(),
+            if (withTrace) track.toList() else emptyList())
+    }
+
+    /** A key-on without riding is not a trip. */
+    val worthKeeping get() = engineS > 30 || speedKm > 0.1
+}
+
+/**
+ * Maps the ECU odometer (0048) onto what the dash shows. The dash keeps its own odometer and counts at
+ * a slightly different rate, so a fixed offset (what the stock app stores) drifts with every ride.
+ * Points are (ecuKm, dashKm) pairs the rider entered: one point = offset only; two or more points
+ * far enough apart also correct the rate, using the first and latest point.
+ */
+object OdoCal {
+    const val MIN_SPAN_KM = 20.0
+
+    fun parse(s: String): List<Pair<Double, Double>> = s.split(';').mapNotNull { p ->
+        p.split(':').takeIf { it.size == 2 }?.let { (a, b) -> a.toDoubleOrNull()?.let { x -> b.toDoubleOrNull()?.let { x to it } } }
+    }
+
+    fun encode(points: List<Pair<Double, Double>>) = points.joinToString(";") { "${it.first}:${it.second}" }
+
+    /** Dash km per ECU km, or null until two points are at least [MIN_SPAN_KM] apart. */
+    fun rate(points: List<Pair<Double, Double>>): Double? {
+        if (points.size < 2) return null
+        val (e0, d0) = points.first(); val (e1, d1) = points.last()
+        return if (e1 - e0 >= MIN_SPAN_KM) (d1 - d0) / (e1 - e0) else null
+    }
+
+    fun shown(ecuKm: Double, points: List<Pair<Double, Double>>): Double {
+        val (e, d) = points.lastOrNull() ?: return ecuKm
+        return d + (ecuKm - e) * (rate(points) ?: 1.0)
+    }
+}
