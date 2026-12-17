@@ -26,6 +26,7 @@ object Maintenance {
         Item(4, "Air filter", 10_000, 365),
         Item(5, "Swingarm & linkage grease", 12_000, 365),
         Item(6, "Coolant & brake fluid", 20_000, 730),
+        Item(7, "Periodic service", 4000, 120),
     )
 
     /** Null until the last service is entered. Without [odoNow] only time counts. */
