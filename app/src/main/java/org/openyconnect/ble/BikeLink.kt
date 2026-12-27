@@ -37,6 +37,8 @@ class BikeLink(
         fun onFrame(frame: Frame)
         fun onDisconnected()
         fun onDevice(address: String) {}
+        /** Every packet as received, before parsing. Called on a Bluetooth thread. */
+        fun onRaw(bytes: ByteArray) {}
     }
 
     companion object {
@@ -45,6 +47,10 @@ class BikeLink(
         val NUS_RX: UUID = UUID.fromString("6E400003-B5A3-F393-E0A9-E50E24DCCA9E") // bike → phone (notify)
         val CCCD: UUID = UUID.fromString("00002902-0000-1000-8000-00805F9B34FB")
         const val AUTH_TIMEOUT_MS = 6000L
+        /** Connected → ready to authenticate. Generous: first pairing can wait on Android's bonding dialog. */
+        const val SETUP_TIMEOUT_MS = 30_000L
+        /** Android refuses more than 5 scan starts in 30 s, so don't retry a failed scan at once. */
+        const val SCAN_RETRY_MS = 10_000L
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -55,23 +61,28 @@ class BikeLink(
     private var tx: BluetoothGattCharacteristic? = null
     private var payload = 20
     private var counter = 0
-    private var authorized = false
+    @Volatile private var authorized = false
+    @Volatile private var stopped = false
+
+    /** Setup that stalls anywhere (scan, discovery, MTU, auth) ends as a disconnect, so the service retries. */
+    private val watchdog = SetupWatchdog({ ms, run -> main.postDelayed(run, ms) }) { reason ->
+        if (!stopped && !authorized) { log(reason); stop(); listener.onDisconnected() }
+    }
 
     private fun log(m: String) { main.post { listener.onLog(m) } }
 
-    /** Advertised name is "YCCU_" + CCU-ID. */
     fun start() {
         if (mac != null) {
             log("Waiting for bike $mac")
             gatt = adapter.getRemoteDevice(mac).connectGatt(ctx, true, cb, BluetoothDevice.TRANSPORT_LE)
             return
         }
-        val name = "YCCU_" + creds.ccuId
-        log("Scanning for $name…")
-        val filter = listOf(ScanFilter.Builder().setDeviceName(name).build())
+        val names = Pairing.advertisedNames(creds.ccuId)
+        log("Scanning for ${names.joinToString(" / ")}…")
+        val filter = names.map { ScanFilter.Builder().setDeviceName(it).build() }
         val settings = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_POWER).build()
         // Null when Bluetooth is off (BikeService checks first; this guards a race with the user toggling it).
-        val scanner = adapter.bluetoothLeScanner ?: return log("Bluetooth is off, can't scan")
+        val scanner = adapter.bluetoothLeScanner ?: run { log("Bluetooth is off, can't scan"); return watchdog.arm(SCAN_RETRY_MS, "Retrying scan") }
         scanCb = object : ScanCallback() {
             override fun onScanResult(type: Int, r: ScanResult) {
                 if (gatt != null) return
@@ -83,7 +94,10 @@ class BikeLink(
                 listener.onDevice(dev.address)
                 gatt = dev.connectGatt(ctx, false, cb, BluetoothDevice.TRANSPORT_LE)
             }
-            override fun onScanFailed(code: Int) = log("Scan failed: $code")
+            override fun onScanFailed(code: Int) {
+                log("Scan failed: $code")
+                watchdog.arm(SCAN_RETRY_MS, "Retrying scan")
+            }
         }
         scanner.startScan(filter, settings, scanCb)
     }
@@ -137,6 +151,7 @@ class BikeLink(
     private var statusCounter = 0 // stock MessageBuilder keeps one counter per message type
 
     fun stop() {
+        stopped = true; watchdog.disarm()
         main.removeCallbacks(statusTick); main.removeCallbacks(telTick)
         stopScan()
         if (gatt != null) log("Disconnect requested")
@@ -149,10 +164,7 @@ class BikeLink(
     private fun sendAuth(updateBonding: Boolean) {
         log("Auth (UpdateBondingFlg=${if (updateBonding) 1 else 0})")
         write(Pairing.authFrame(creds, phoneUuid, updateBonding, counter++ and 0xFF))
-        main.postDelayed({
-            if (authorized || gatt == null) return@postDelayed
-            log("Auth timed out"); stop(); listener.onDisconnected()
-        }, AUTH_TIMEOUT_MS)
+        watchdog.arm(AUTH_TIMEOUT_MS, "Auth timed out")
     }
 
     // chisle: one chunk in flight at a time; next chunk sent from onCharacteristicWrite.
@@ -176,9 +188,11 @@ class BikeLink(
         override fun onConnectionStateChange(g: BluetoothGatt, status: Int, state: Int) {
             if (state == BluetoothProfile.STATE_CONNECTED) {
                 log("Connected, discovering services")
+                watchdog.arm(SETUP_TIMEOUT_MS, "Connection setup timed out")
                 g.discoverServices()
             } else if (state == BluetoothProfile.STATE_DISCONNECTED) {
                 log("Disconnected (status=$status)")
+                watchdog.disarm()
                 main.removeCallbacks(statusTick); main.removeCallbacks(telTick)
                 g.close(); gatt = null
                 main.post { listener.onDisconnected() }
@@ -188,7 +202,7 @@ class BikeLink(
         override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
             val svc = g.getService(NUS) ?: return log("NUS service missing")
             tx = svc.getCharacteristic(NUS_TX)
-            val rx = svc.getCharacteristic(NUS_RX)
+            val rx = svc.getCharacteristic(NUS_RX) ?: return log("NUS notify characteristic missing")
             g.setCharacteristicNotification(rx, true)
             val d = rx.getDescriptor(CCCD)
             @Suppress("DEPRECATION")
@@ -222,11 +236,12 @@ class BikeLink(
     }
 
     private fun onRx(bytes: ByteArray) {
+        listener.onRaw(bytes)
         for (f in parser.feed(bytes)) {
             if (f.type == Pairing.MSG_AUTH_REPLY) {
                 val flag = f.local(Pairing.LOCAL_AUTH_RESULT)?.data?.firstOrNull()?.toInt()
                 if (flag == 1) {
-                    if (!authorized) { authorized = true; main.post { listener.onAuthorized() }; main.post(statusTick); main.post(telTick) }
+                    if (!authorized) { authorized = true; watchdog.disarm(); main.post { listener.onAuthorized() }; main.post(statusTick); main.post(telTick) }
                 } else log("Auth rejected (StartProcessingFlg=$flag)")
             }
             main.post { listener.onFrame(f) }

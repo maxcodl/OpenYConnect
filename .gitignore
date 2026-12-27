@@ -28,3 +28,6 @@ OpenYConnect-*.txt
 !app/src/**/*.png
 *.jks
 *.keystore
+
+# Raw recordings pulled from the phone: contain the VIN
+ccu-data/

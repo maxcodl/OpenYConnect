@@ -21,6 +21,8 @@ object Bike {
     val live = mutableStateMapOf<String, String>()
     /** Last seen 6A/59 locals, persisted so the Bike screen works offline. */
     val ecu = mutableStateMapOf<Int, ByteArray>()
+    /** Model code from the ECU (F197), null before the first connect. */
+    val modelCode get() = ecu[0xF197]?.let { String(it, Charsets.US_ASCII).trim() }
     /** Ride in progress (no trace), refreshed every sample. */
     var current by mutableStateOf<Trip?>(null)
     /** Last weather sent to the dash (also kept in prefs for an instant dash page at the next connect). */
@@ -103,7 +105,14 @@ data class Parking(val time: Long, val lat: Double?, val lon: Double?)
 object TripStore {
     private fun file(ctx: Context) = File(ctx.filesDir, "trips.json")
 
-    fun load(ctx: Context): List<Trip> = runCatching { fromJson(JSONArray(file(ctx).readText())) }.getOrDefault(emptyList())
+    fun load(ctx: Context): List<Trip> = read(file(ctx))
+
+    /** A file that can't be read is kept as trips.json.bad-<time>, so the next save doesn't overwrite the only copy. */
+    fun read(f: File, now: Long = System.currentTimeMillis()): List<Trip> {
+        if (!f.exists()) return emptyList()
+        return runCatching { fromJson(JSONArray(f.readText())) }
+            .getOrElse { f.renameTo(File(f.path + ".bad-$now")); emptyList() }
+    }
 
     fun fromJson(a: JSONArray): List<Trip> = (0 until a.length()).map { i ->
         val o = a.getJSONObject(i)

@@ -28,6 +28,7 @@ object OsmNav {
     /** Bumps whenever the route changes, so the map redraws its line. */
     var version by androidx.compose.runtime.mutableIntStateOf(0); private set
     @Volatile private var rerouting = false
+    private val requests = RouteRequests() // guarded by this
     private var dest: MapLinks.Place? = null
     private var lastIdx = 0
     private var offCount = 0
@@ -125,17 +126,27 @@ object OsmNav {
     }
 
     /** Routes from the rider's position and starts guidance. Network work: call off the main thread. */
-    fun go(from: Location, to: MapLinks.Place) {
-        GNav.status = "Finding a route"
-        runCatching { fetch(from, to) }.onSuccess {
-            route = it; dest = to; lastIdx = 0; offCount = 0; lastFixAt = 0; version++
-            GNav.setOsm(true, to.title); GNav.status = ""
-            Notify.onEvent?.invoke("Navi: OSM route to ${to.title}")
-            update(from)
-        }.onFailure { GNav.status = if (it is java.io.IOException) "No internet" else "No route found" }
+    fun go(from: Location, to: MapLinks.Place) = go(from, to, synchronized(this) { requests.begin() })
+
+    /** [id] from [requests]: a result that arrives after a stop or a newer request is dropped. */
+    private fun go(from: Location, to: MapLinks.Place, id: Int) {
+        synchronized(this) { if (!requests.isCurrent(id)) return; GNav.status = "Finding a route" }
+        val result = runCatching { fetch(from, to) }
+        synchronized(this) {
+            if (!requests.isCurrent(id)) return
+            result.onSuccess {
+                route = it; dest = to; lastIdx = 0; offCount = 0; lastFixAt = 0; version++
+                GNav.setOsm(true, to.title); GNav.status = ""
+                Notify.onEvent?.invoke("Navi: OSM route to ${to.title}")
+                update(from)
+            }.onFailure { GNav.status = if (it is java.io.IOException) "No internet" else "No route found" }
+        }
     }
 
-    fun stop() { route = null; dest = null; version++; GNav.setOsm(false, null); NaviState.step = null }
+    @Synchronized fun stop() {
+        requests.cancel()
+        route = null; dest = null; version++; GNav.setOsm(false, null); GNav.status = ""; NaviState.step = null
+    }
 
     /** Feeds one location: snaps to the route, publishes the next maneuver, reroutes when well off the line. */
     @Synchronized fun update(l: Location) {
@@ -151,7 +162,8 @@ object OsmNav {
         if (bd > 60) {
             if (++offCount >= 5 && !rerouting) {
                 offCount = 0; val d = dest ?: return; rerouting = true; GNav.status = "Rerouting"
-                Thread { try { go(l, d) } finally { rerouting = false } }.start()
+                val id = requests.begin() // taken here, so a stop before the thread runs still cancels it
+                Thread { try { go(l, d, id) } finally { rerouting = false } }.start()
             }
             return
         }

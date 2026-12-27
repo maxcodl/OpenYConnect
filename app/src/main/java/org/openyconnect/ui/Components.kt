@@ -380,9 +380,13 @@ fun TachGauge(rpm: Int, maxRpm: Int, shiftRpm: Int, modifier: Modifier = Modifie
                 val span = sweep / 360f
                 val fw = frac(shiftRpm - 1500f) * span; val fs = frac(shiftRpm.toFloat()) * span
                 val brush = Brush.sweepGradient(
-                    0f to c.primary, (fw - 0.01f).coerceAtLeast(0f) to c.primary, fw to s.warn,
+                    0f to c.primary.copy(alpha = 0.45f), (fw * 0.6f).coerceAtLeast(0f) to c.primary, (fw - 0.01f).coerceAtLeast(0f) to c.primary, fw to s.warn,
                     (fs - 0.005f).coerceAtLeast(fw) to s.warn, fs to s.danger, 1f to s.danger, center = ctr)
                 rotate(start, ctr) {
+                    // Soft glow: two wider, fainter passes under the arc.
+                    for ((k, a) in listOf(2.1f to 0.10f, 1.5f to 0.16f))
+                        drawArc(brush, 0f, sweep * frac(anim), false, Offset(ctr.x - r, ctr.y - r), Size(r * 2, r * 2),
+                            alpha = a * flash, style = Stroke(stroke * k, cap = StrokeCap.Round))
                     drawArc(brush, 0f, sweep * frac(anim), false, Offset(ctr.x - r, ctr.y - r), Size(r * 2, r * 2),
                         alpha = flash, style = Stroke(stroke, cap = StrokeCap.Round))
                 }

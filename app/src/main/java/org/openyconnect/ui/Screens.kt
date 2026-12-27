@@ -181,7 +181,7 @@ fun RideScreen(s: Settings, acts: Actions, onPair: () -> Unit) {
                 for (w in listOfNotNull(a, b)) {
                     val idx = layout.indexOf(w)
                     Column((if (w.wide) Modifier.fillMaxWidth() else Modifier.weight(1f)).reveal(idx)) {
-                        Accent(w.color) { RideWidget(w, s, acts, u, lastGear, Modifier.fillMaxWidth()) }
+                        Accent(w.color) { RideWidget(w, s, acts, u, lastGear.takeIf { org.openyconnect.protocol.Models.hasGears(Bike.modelCode) }, Modifier.fillMaxWidth()) }
                         if (edit) EditBar(
                             canUp = idx > 0, canDown = idx < layout.lastIndex,
                             canResize = Widgets.catalog[w.id]!!.second,
@@ -255,9 +255,12 @@ private fun AddWidgetDialog(present: Set<String>, onDismiss: () -> Unit, onAdd: 
 }
 
 @Composable
-private fun RideWidget(w: WidgetCfg, s: Settings, a: Actions, u: Units, gear: String, modifier: Modifier) {
+private fun RideWidget(w: WidgetCfg, s: Settings, a: Actions, u: Units, gear: String?, modifier: Modifier) {
     val t = Bike.t
     val style = LocalStyle.current
+    // "--" until the bike has sent engine data: a zero would read as a real value.
+    fun live(v: String) = if (t.fresh) v else "--"
+    fun pos(v: Double?) = Dial.frac(w.id, v.takeIf { t.fresh })
     when (w.id) {
         "gauge" -> Panel(modifier, padding = 12.dp) {
             val speed = "%.0f".format(u.speed(t.kmh.toDouble()))
@@ -269,7 +272,7 @@ private fun RideWidget(w: WidgetCfg, s: Settings, a: Actions, u: Units, gear: St
                     BigReadout(speed, u.speedLabel, t.rpm, gear)
                 }
                 "digital" -> BigReadout(speed, u.speedLabel, t.rpm, gear)
-                else -> TachGauge(t.rpm, max, s.shiftRpm, Modifier.fillMaxWidth(), bottom = { GearBadge(gear) }) {
+                else -> TachGauge(t.rpm, max, s.shiftRpm, Modifier.fillMaxWidth(), bottom = { gear?.let { GearBadge(it) } }) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         RollingNumber(speed, MaterialTheme.typography.displayLarge.copy(fontSize = 88.sp, lineHeight = 88.sp))
                         Label(u.speedLabel)
@@ -282,25 +285,25 @@ private fun RideWidget(w: WidgetCfg, s: Settings, a: Actions, u: Units, gear: St
         }
         "coolant" -> {
             val c = t.coolant ?: 0
-            Metric(Icons.Rounded.Thermostat, "Coolant", "${u.temp(c)}", u.tempLabel, modifier,
+            DialMetric(Icons.Rounded.Thermostat, "Coolant", live("${u.temp(c)}"), u.tempLabel, pos(t.coolant?.toDouble()), modifier,
                 accent = when { c >= 110 -> style.danger; c >= 104 -> style.warn; else -> null })
         }
-        "intake" -> Metric(Icons.Rounded.Air, "Intake air", "${u.temp(t.intake ?: 0)}", u.tempLabel, modifier)
-        "battery" -> Metric(Icons.Rounded.BatteryChargingFull, "Battery", "%.1f".format(t.volts), "V", modifier)
-        "throttle" -> Metric(Icons.Rounded.Speed, "Throttle", "%.0f".format(t.throttlePct), "%", modifier)
-        "fuel" -> Metric(Icons.Rounded.LocalGasStation, "Fuel flow", "%.2f".format(if (t.engineOn) t.fuelLph else 0.0), "L/h", modifier)
-        "economy" -> Metric(Icons.Rounded.Eco, "Economy now", "%.0f".format(u.econ(t.kmPerL) ?: 0.0), u.econLabel, modifier)
+        "intake" -> DialMetric(Icons.Rounded.Air, "Intake air", live("${u.temp(t.intake ?: 0)}"), u.tempLabel, pos(t.intake?.toDouble()), modifier)
+        "battery" -> DialMetric(Icons.Rounded.BatteryChargingFull, "Battery", live("%.1f".format(t.volts)), "V", pos(t.volts), modifier)
+        "throttle" -> DialMetric(Icons.Rounded.Speed, "Throttle", live("%.0f".format(t.throttlePct)), "%", pos(t.throttlePct), modifier)
+        "fuel" -> DialMetric(Icons.Rounded.LocalGasStation, "Fuel flow", live("%.2f".format(if (t.engineOn) t.fuelLph else 0.0)), "L/h", pos(if (t.engineOn) t.fuelLph else 0.0), modifier)
+        "economy" -> DialMetric(Icons.Rounded.Eco, "Economy now", t.kmPerL?.let { "%.0f".format(u.econ(it)) } ?: "--", u.econLabel, pos(t.kmPerL), modifier)
         // ECU reports 100 % load with the engine off.
-        "load" -> Metric(Icons.Rounded.Insights, "Engine load", "%.0f".format(if (t.engineOn) t.loadPct else 0.0), "%", modifier)
-        "ignition" -> Metric(Icons.Rounded.Bolt, "Ignition", "${if (t.engineOn) t.ignDeg else 0}", "° BTDC", modifier)
-        "map" -> Metric(Icons.Rounded.Compress, "Intake pressure", "%.0f".format(t.mapKpa), "kPa", modifier)
+        "load" -> DialMetric(Icons.Rounded.Insights, "Engine load", live("%.0f".format(if (t.engineOn) t.loadPct else 0.0)), "%", pos(if (t.engineOn) t.loadPct else 0.0), modifier)
+        "ignition" -> DialMetric(Icons.Rounded.Bolt, "Ignition", live("${if (t.engineOn) t.ignDeg else 0}"), "° BTDC", pos(if (t.engineOn) t.ignDeg.toDouble() else null), modifier)
+        "map" -> DialMetric(Icons.Rounded.Compress, "Intake pressure", live("%.0f".format(t.mapKpa)), "kPa", pos(t.mapKpa), modifier)
         "fuelleft" -> {
             val left = remember(s.fills, s.tankL, Bike.trips, Bike.current) { Bike.fuelLeft(s.fills, s.tankL.toDouble()) }
             val trips = Bike.trips.filter { it.fuelMl > 1 }
             val l = trips.sumOf { it.fuelMl } / 1000
             val range = left?.let { lf -> if (l > 0) lf * trips.sumOf { it.distanceKm } / l else null }
-            Metric(Icons.Rounded.LocalGasStation, if (range != null) "Fuel left · ~${fmt(u.dist(range), 0)} ${u.distLabel}" else "Fuel left",
-                fmt(left, 1), "L", modifier, accent = if (left != null && left < s.lowFuelL) LocalStyle.current.warn else null)
+            DialMetric(Icons.Rounded.LocalGasStation, if (range != null) "Fuel left · ~${fmt(u.dist(range), 0)} ${u.distLabel}" else "Fuel left",
+                fmt(left, 1), "L", left?.let { (it / s.tankL).toFloat().coerceIn(0f, 1f) }, modifier, accent = if (left != null && left < s.lowFuelL) LocalStyle.current.warn else null)
         }
         "weather" -> {
             val w = Bike.weather
@@ -332,8 +335,8 @@ private fun RideWidget(w: WidgetCfg, s: Settings, a: Actions, u: Units, gear: St
             }
         }
         "odometer" -> {
-            val odo = ecuOdo()?.let { OdoCal.shown(it, OdoCal.parse(s.odoCal)) } ?: 0.0
-            Metric(Icons.Rounded.Route, "Odometer", "%,.1f".format(u.dist(odo)), u.distLabel, modifier)
+            val odo = ecuOdo()?.let { OdoCal.shown(it, OdoCal.parse(s.odoCal)) }
+            Metric(Icons.Rounded.Route, "Odometer", odo?.let { "%,.1f".format(u.dist(it)) } ?: "--", u.distLabel, modifier)
         }
         "parking" -> ParkingCard(modifier)
         "oil" -> ServiceCard(s, modifier, limit = 3)
@@ -341,21 +344,26 @@ private fun RideWidget(w: WidgetCfg, s: Settings, a: Actions, u: Units, gear: St
         "link" -> {
             val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
             val paired = Pairing.parseQr(s.qr) != null
-            Panel(modifier, padding = 12.dp) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Label("Bike link", Modifier.weight(1f))
-                    StatusPill(Bike.status)
+            // The header pill already names the state; this says what to do about it.
+            val title = when { !paired -> "No bike paired"; !Bike.running -> "Disconnected"; Bike.status == "Connected" -> "Live"; else -> "Looking for your bike" }
+            val hint = when { !paired -> "Scan the QR code first"; !Bike.running -> "Tap Connect to start"; Bike.status == "Connected" -> "Receiving engine data"
+                Bike.status == "Bluetooth off" -> "Turn Bluetooth on"; Bike.status == "Paused" -> "Paused from the notification"; else -> "Switch the ignition on" }
+            val button: @Composable (Modifier) -> Unit = { m ->
+                if (!Bike.running) Button({ haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.Confirm); a.connect() }, m, enabled = paired) {
+                    Icon(Icons.Rounded.Bluetooth, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Connect")
+                } else FilledTonalButton({ haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.Reject); a.stop() }, m) {
+                    Icon(Icons.Rounded.Stop, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Stop")
                 }
-                Spacer(Modifier.height(10.dp))
-                if (!Bike.running) Button({ haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.Confirm); a.connect() },
-                    Modifier.fillMaxWidth(), enabled = paired) {
-                    Icon(Icons.Rounded.Bluetooth, null); Spacer(Modifier.width(6.dp)); Text(if (paired) "Connect" else "Not paired")
-                } else FilledTonalButton({ haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.Reject); a.stop() },
-                    Modifier.fillMaxWidth()) {
-                    if (Bike.status != "Connected") CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    else Icon(Icons.Rounded.Stop, null)
-                    Spacer(Modifier.width(6.dp)); Text("Stop")
+            }
+            val text: @Composable (Modifier) -> Unit = { m ->
+                Column(m) {
+                    Text(title, style = MaterialTheme.typography.titleMedium)
+                    Text(hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
+            }
+            Panel(modifier, padding = 14.dp) {
+                if (w.wide) Row(verticalAlignment = Alignment.CenterVertically) { text(Modifier.weight(1f)); Spacer(Modifier.width(12.dp)); button(Modifier) }
+                else { text(Modifier); Spacer(Modifier.height(10.dp)); button(Modifier.fillMaxWidth()) }
             }
         }
         "navi" -> {
@@ -390,15 +398,14 @@ private fun RideWidget(w: WidgetCfg, s: Settings, a: Actions, u: Units, gear: St
 
 /** Speed left, gear + rpm right: the bar and digital gauge layouts. */
 @Composable
-private fun BigReadout(speed: String, unit: String, rpm: Int, gear: String) {
+private fun BigReadout(speed: String, unit: String, rpm: Int, gear: String?) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             RollingNumber(speed, MaterialTheme.typography.displayLarge.copy(fontSize = 96.sp, lineHeight = 96.sp))
             Label(unit)
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            GearBadge(gear)
-            Spacer(Modifier.height(8.dp))
+            if (gear != null) { GearBadge(gear); Spacer(Modifier.height(8.dp)) }
             Text("%,d".format(rpm), style = MaterialTheme.typography.headlineSmall)
             Label("rpm")
         }
@@ -421,11 +428,7 @@ private fun GearBadge(gear: String) {
 /** Nickname if set, else the model the ECU reports (F197), else the app name before first connect. */
 fun bikeTitle(s: Settings): String = s.bikeName.ifBlank { modelName() }
 
-fun modelName() = when (Bike.ecu[0xF197]?.let { String(it, Charsets.US_ASCII).trim() }) {
-    "BPD1" -> "Yamaha R15M"
-    null -> "OpenYConnect"
-    else -> "Yamaha"
-}
+fun modelName() = org.openyconnect.protocol.Models.name(Bike.modelCode) ?: "OpenYConnect"
 
 // ---------------------------------------------------------------- Trips
 
@@ -491,7 +494,7 @@ private fun RecordingPanel(u: Units, noRides: Boolean) {
         }
     }
     if (noRides && cur == null)
-        EmptyState(Icons.Rounded.Route, "No rides yet", "Rides record on their own while the bike is connected. Each key-off saves one.")
+        EmptyState(Icons.Rounded.Route, "No rides yet", "Rides record on their own while the bike is connected. Each one is saved about 3 minutes after key-off.")
 }
 
 private val dateFmt = SimpleDateFormat("EEE d MMM", Locale.getDefault())
@@ -1193,6 +1196,7 @@ fun SettingsScreen(s: Settings, a: Actions) {
                 }
                 Spacer(Modifier.height(8.dp))
                 OutlinedButton(a.restore, Modifier.fillMaxWidth()) { Icon(Icons.Rounded.Restore, null); Spacer(Modifier.width(6.dp)); Text("Restore from file") }
+                AutoBackupRow()
             }
         }
         item {
@@ -1241,7 +1245,56 @@ fun ToggleRow(icon: ImageVector, title: String, sub: String, on: Boolean, set: (
 }
 
 @Composable
+private fun RawLogPanel() {
+    val ctx = LocalContext.current
+    val raw = remember { org.openyconnect.RawLog.of(ctx) }
+    var on by remember { mutableStateOf(org.openyconnect.RawLog.enabled(ctx)) }
+    var confirm by remember { mutableStateOf(false) }
+    // Refreshed every 2 s while the screen is open, so a tester sees it growing.
+    var info by remember { mutableStateOf(0 to 0L) }
+    LaunchedEffect(LocalTabShown.current) { while (true) { info = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { raw.count() to raw.size() }; delay(2000) } }
+    Panel(Modifier.fillMaxWidth()) {
+        ToggleRow(Icons.Rounded.Storage, "Record raw bike data", "Every packet the bike sends, for testing. Includes your VIN. About 10 MB per hour.", on) {
+            on = it; org.openyconnect.RawLog.enable(ctx, it)
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("${info.first} recordings, %.1f MB".format(info.second / 1e6), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            TextButton({ confirm = true }, enabled = info.first > 0) { Text("Delete") }
+        }
+    }
+    if (confirm) AlertDialog(onDismissRequest = { confirm = false }, title = { Text("Delete raw recordings?") },
+        text = { Text("Rides and settings stay. This can't be undone.") },
+        confirmButton = { TextButton({ raw.clear(); info = 0 to 0L; confirm = false }) { Text("Delete") } },
+        dismissButton = { TextButton({ confirm = false }) { Text("Keep") } })
+}
+
+@Composable
+private fun AutoBackupRow() {
+    val ctx = LocalContext.current
+    val v = org.openyconnect.AutoBackup.version
+    val folder = remember(v) { org.openyconnect.AutoBackup.folder(ctx) }
+    val last = remember(v) { org.openyconnect.AutoBackup.last(ctx) }
+    val error = remember(v) { org.openyconnect.AutoBackup.error(ctx) }
+    val pick = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) org.openyconnect.AutoBackup.enable(ctx, uri)
+    }
+    Spacer(Modifier.height(8.dp))
+    ToggleRow(Icons.Rounded.Backup, "Weekly automatic backup", "Full backup to a folder you pick, newest 4 kept. Holds your passkey and ride locations: use a private folder.", folder != null) {
+        if (it) pick.launch(null) else org.openyconnect.AutoBackup.disable(ctx)
+    }
+    if (folder != null) Text(
+        when {
+            error != null -> "Last backup failed: $error. Turn this off and on to pick the folder again."
+            last > 0 -> "Last backup: " + java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT).format(Date(last))
+            else -> "Backing up"
+        }, style = MaterialTheme.typography.bodySmall, color = if (error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+@Composable
 private fun Diagnostics(a: Actions) {
+    RawLogPanel()
+    Spacer(Modifier.height(12.dp))
     var showLive by remember { mutableStateOf(false) }
     Panel(Modifier.fillMaxWidth().animateContentSize()) {
         Row(Modifier.fillMaxWidth().clickable { showLive = !showLive }, verticalAlignment = Alignment.CenterVertically) {

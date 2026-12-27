@@ -31,6 +31,8 @@ class BikeService : Service(), BikeLink.Listener {
     companion object {
         fun start(ctx: Context) = ctx.startForegroundService(Intent(ctx, BikeService::class.java))
         fun stop(ctx: Context) = ctx.stopService(Intent(ctx, BikeService::class.java))
+        /** Link back within this = same ride (dropout, or a quick key-off at a shop). */
+        private const val RIDE_GRACE_MS = 3 * 60_000L
         private const val PAUSE = "org.openyconnect.PAUSE"
         private const val RESUME = "org.openyconnect.RESUME"
         private val logDisk = java.util.concurrent.Executors.newSingleThreadExecutor() // one per process; never shut down
@@ -44,6 +46,9 @@ class BikeService : Service(), BikeLink.Listener {
     private var ccuId = ""
     private var recorder: TripRecorder? = null
     private var lastCheckpoint = 0L
+    private val gap = RideGap(RIDE_GRACE_MS)
+    private var resumed = false // this connection continues a ride recorded before a dropout
+    private val gapTimer = Runnable { if (gap.isOpen) finishRide() }
     private var lowFuelWarned = false // once per ride
     private var paused = false
     private val reconnect = Runnable { if (!paused) connect() }
@@ -149,8 +154,11 @@ class BikeService : Service(), BikeLink.Listener {
             .createNotificationChannel(NotificationChannel("link", "Bike connection", NotificationManager.IMPORTANCE_LOW))
         // The location type needs the permission at start time, so only claim it when granted.
         // A START_STICKY restart from the background isn't allowed to go foreground (Android 12+): stop, don't crash.
-        if (runCatching { startForeground(1, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or
-                if (hasGps) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0) }.isFailure) { stopSelf(); return START_NOT_STICKY }
+        // Started from the background (boot), the location type also needs "Allow all the time": without it connect anyway,
+        // and MainActivity starts us again when opened, which adds the location type.
+        fun foreground(type: Int) = runCatching { startForeground(1, notification(), type) }.isSuccess
+        val device = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+        if (!(hasGps && foreground(device or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)) && !foreground(device)) { stopSelf(); return START_NOT_STICKY }
         when (intent?.action) {
             PAUSE -> if (running) {
                 paused = true; main.removeCallbacks(reconnect)
@@ -246,8 +254,12 @@ class BikeService : Service(), BikeLink.Listener {
 
     private fun stopGps() { getSystemService(LocationManager::class.java).removeUpdates(gps) }
 
-    /** Saves the ride in progress (if it was a real ride) and resets live values. */
-    private fun endTrip() {
+    /** Link gone for good (Stop, Pause, Bluetooth off): ends the ride now. */
+    private fun endTrip() { endLink(); finishRide() }
+
+    /** Link lost: parks the bike and resets live values, but leaves the ride open. */
+    private fun endLink() {
+        logDisk.execute { runCatching { RawLog.of(this).close() } }
         stopPhone()
         // Key-off = parked. A fix older than 5 min (lost GPS indoors) would point somewhere else.
         if (authorized) {
@@ -256,16 +268,44 @@ class BikeService : Service(), BikeLink.Listener {
             Bike.park(this, Parking(now, f?.latitude, f?.longitude))
             authorized = false
         }
-        recorder?.takeIf { it.worthKeeping }?.let { Bike.addTrip(this, it.snapshot(System.currentTimeMillis(), withTrace = true)) }
+        Bike.t = Telemetry(); tele = Telemetry()
+    }
+
+    /** Keeps the ride open for [RIDE_GRACE_MS] in case the link comes back; on disk too, in case the app is killed meanwhile. */
+    private fun holdRide() {
+        val r = recorder ?: return
+        if (gap.isOpen) return // a failed reconnect: the first drop's deadline stands
+        gap.open(android.os.SystemClock.elapsedRealtime())
+        if (r.worthKeeping) TripStore.checkpoint(this, r.snapshot(withTrace = true))
+        main.postDelayed(gapTimer, RIDE_GRACE_MS)
+        onLog("Link lost: ride stays open for ${RIDE_GRACE_MS / 60_000} min")
+    }
+
+    /** Saves the ride in progress (if it was a real ride), ending it at its last sample. */
+    private fun finishRide() {
+        main.removeCallbacks(gapTimer); gap.close()
+        val ride = recorder?.takeIf { it.worthKeeping }?.snapshot(withTrace = true)
+        ride?.let { Bike.addTrip(this, it) }
         TripStore.checkpoint(this, null)
         lowFuelWarned = false
-        recorder = null; Bike.current = null; Bike.t = Telemetry(); tele = Telemetry(); lastCheckpoint = 0
+        recorder = null; Bike.current = null; lastCheckpoint = 0
+        if (ride != null) AutoBackup.run(this)
+    }
+
+    /** File work goes to the log thread; a full disk must not break the link. */
+    override fun onRaw(bytes: ByteArray) {
+        if (!RawLog.enabled(this)) return
+        val now = System.currentTimeMillis(); val copy = bytes.copyOf()
+        logDisk.execute { runCatching { RawLog.of(this).add(now, copy) } }
     }
 
     override fun onDevice(address: String) { prefs.edit().putString("mac_$ccuId", address).apply() }
 
     override fun onAuthorized() {
         onLog("✔ Authorized")
+        // The timer can be late when the phone slept: check the clock before continuing an old ride.
+        if (gap.expired(android.os.SystemClock.elapsedRealtime())) finishRide()
+        resumed = recorder != null
         setStatus("Connected")
         authorized = true
         startPhone()
@@ -339,7 +379,8 @@ class BikeService : Service(), BikeLink.Listener {
     override fun onDisconnected() {
         link?.stop(); link = null
         if (!running || paused) return
-        endTrip()
+        endLink()
+        holdRide()
         stopGps()
         if (adapter?.isEnabled != true) return setStatus("Bluetooth off") // btState reconnects
         setStatus("Bike off / out of range, waiting")
@@ -347,18 +388,20 @@ class BikeService : Service(), BikeLink.Listener {
     }
 
     override fun onFrame(frame: Frame) {
-        Decode.fields(frame).forEach { (k, v) -> if (Bike.live[k] != v) Bike.live[k] = v }
-        if (frame.type == 0x6A || frame.type == 0x59) Bike.saveEcu(this, frame)
-        if (frame.type == 0x6A) {
+        val gears = Models.hasGears(Bike.modelCode)
+        Decode.fields(frame).forEach { (k, v) -> if (!gears && k == Decode.GEAR) Bike.live.remove(k) else if (Bike.live[k] != v) Bike.live[k] = v }
+        if (frame.role == 0x6A || frame.type == 0x59) Bike.saveEcu(this, frame)
+        if (frame.role == 0x6A) {
             fun u32(id: Int) = frame.local(id)?.data?.take(4)?.fold(0L) { a, b -> (a shl 8) or (b.toLong() and 0xFF) }
             val f701 = u32(0xF701); val f702 = u32(0xF702)
-            if (f701 != null && f702 != null) Bike.reconcile(this, f701 / 100.0, f702 / 10.0)
+            // Continuing a ride: these figures belong to its first part, not to the last saved ride.
+            if (f701 != null && f702 != null && !resumed) Bike.reconcile(this, f701 / 100.0, f702 / 10.0)
         }
-        if (frame.type == 0x6B) {
+        if (frame.role == 0x6B) {
             fun b(id: Int) = frame.local(id)?.data?.firstOrNull()?.toInt()?.and(0xFF) ?: Music.IDLE
             MediaBridge.onControls(this, b(Music.LOCAL_MUSIC), b(Music.LOCAL_VOLUME), b(Music.LOCAL_TEL), ::onLog)
         }
-        if (frame.type == 0x6C) {
+        if (frame.role == 0x6C) {
             // 02A3 byte 1: bit 3 = navi available, bits 0-2 = dash nav button (stock only acts on 1 = leave guidance).
             val op = (frame.local(0x02A3)?.data?.getOrNull(1)?.toInt() ?: 0) and 7
             if (op != naviOp) {
@@ -369,12 +412,16 @@ class BikeService : Service(), BikeLink.Listener {
                 }
             }
         }
-        if (frame.type == 0x6B || frame.type == 0x6C) {
+        if (frame.role == 0x6B || frame.role == 0x6C) {
             tele =tele.update(frame)
             val now = System.currentTimeMillis()
             // The dashboard re-renders on every published value: 4 per second is plenty for a gauge (frames arrive ~6/s).
             if (now - telePublished >= 250) { telePublished = now; Bike.t = tele }
-            if (frame.type == 0x6B && tele.fresh) {
+            if (frame.role == 0x6B && tele.fresh) {
+                if (gap.isOpen) {
+                    if (gap.expired(android.os.SystemClock.elapsedRealtime())) finishRide()
+                    else { gap.close(); main.removeCallbacks(gapTimer); onLog("Link back: same ride continues") }
+                }
                 val r = recorder ?: TripRecorder(now).also { recorder = it }
                 r.sample(tele, now)
                 if (now - currentPublished >= 1000) { currentPublished = now; Bike.current = r.snapshot(now) }
@@ -388,7 +435,7 @@ class BikeService : Service(), BikeLink.Listener {
         }
         // Live 6B/6C repeat several times a second: log only when the payload changes.
         val payload = frame.locals.joinToString(" ")
-        if (frame.type == 0x6B || frame.type == 0x6C) {
+        if (frame.role == 0x6B || frame.role == 0x6C) {
             val now = android.os.SystemClock.uptimeMillis()
             if (lastLogged[frame.type] == payload || now - (lastLiveLog[frame.type] ?: 0L) < 5000) return
             lastLiveLog[frame.type] = now

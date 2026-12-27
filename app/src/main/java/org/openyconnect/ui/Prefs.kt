@@ -102,6 +102,7 @@ class Settings(private val p: SharedPreferences) {
     var navDispersion by look("navDispersion", -1)
 
     // Gauge and motion
+    var tileDials by look("tileDials", true)         // small dial on the value tiles
     var gaugeStyle by look("gaugeStyle", "arc")       // arc | bar | digital
     var gaugeThickness by look("gaugeThickness", 0.065f)
     var gaugeSweep by look("gaugeSweep", 240f)

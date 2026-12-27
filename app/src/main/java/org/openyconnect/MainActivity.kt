@@ -113,6 +113,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Bike.load(this)
+        AutoBackup.run(this)
         setContent {
             val s = settings
             LaunchedEffect(s.keepOn) {
@@ -512,7 +513,8 @@ class MainActivity : ComponentActivity() {
 
     // Auto-connect on launch unless the user pressed Stop last time.
     private val perms = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        if (prefs.contains("qr") && prefs.getBoolean("autoConnect", true) && !Bike.running) startLink(quiet = true)
+        if (Bike.running) BikeService.start(this) // already waiting (boot): lets it add GPS now that the app is visible
+        else if (prefs.contains("qr") && prefs.getBoolean("autoConnect", true)) startLink(quiet = true)
     }
 
     private fun startLink(quiet: Boolean = false) {
