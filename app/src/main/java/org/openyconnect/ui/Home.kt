@@ -485,7 +485,8 @@ fun FuelHistory(trips: List<Trip>, u: Units, modifier: Modifier = Modifier) {
 @Composable
 private fun <T> polled(check: (Context) -> T): State<T> {
     val ctx = LocalContext.current
-    return produceState(check(ctx)) { while (true) { value = check(ctx); delay(2000) } }
+    val shown = LocalTabShown.current
+    return produceState(check(ctx), shown) { while (shown) { value = check(ctx); delay(2000) } }
 }
 
 private fun appSettings(ctx: Context) =

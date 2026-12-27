@@ -63,6 +63,7 @@ class BikeLink(
     private var counter = 0
     @Volatile private var authorized = false
     @Volatile private var stopped = false
+    private val login = Login()
 
     /** Setup that stalls anywhere (scan, discovery, MTU, auth) ends as a disconnect, so the service retries. */
     private val watchdog = SetupWatchdog({ ms, run -> main.postDelayed(run, ms) }) { reason ->
@@ -213,13 +214,14 @@ class BikeLink(
 
         override fun onDescriptorWrite(g: BluetoothGatt, d: BluetoothGattDescriptor, status: Int) {
             log("Notifications enabled (status=$status), requesting MTU")
+            login.notificationsOn()
             g.requestMtu(512)
         }
 
         override fun onMtuChanged(g: BluetoothGatt, mtu: Int, status: Int) {
             if (status == BluetoothGatt.GATT_SUCCESS) payload = mtu - 3
             log("MTU $mtu (payload $payload)")
-            sendAuth(true)
+            if (login.packetSizeKnown()) sendAuth(true)
         }
 
         override fun onCharacteristicWrite(g: BluetoothGatt, c: BluetoothGattCharacteristic, status: Int) {
@@ -238,12 +240,12 @@ class BikeLink(
     private fun onRx(bytes: ByteArray) {
         listener.onRaw(bytes)
         for (f in parser.feed(bytes)) {
-            if (f.type == Pairing.MSG_AUTH_REPLY) {
-                val flag = f.local(Pairing.LOCAL_AUTH_RESULT)?.data?.firstOrNull()?.toInt()
-                if (flag == 1) {
-                    if (!authorized) { authorized = true; watchdog.disarm(); main.post { listener.onAuthorized() }; main.post(statusTick); main.post(telTick) }
-                } else log("Auth rejected (StartProcessingFlg=$flag)")
-            }
+            if (login.accepts(f)) {
+                if (f.type != Pairing.MSG_AUTH_REPLY) log("Already logged in: the bike is sending data")
+                authorized = true; watchdog.disarm()
+                main.post { listener.onAuthorized() }; main.post(statusTick); main.post(telTick)
+            } else if (f.type == Pairing.MSG_AUTH_REPLY && !authorized)
+                log("Auth rejected (StartProcessingFlg=${f.local(Pairing.LOCAL_AUTH_RESULT)?.data?.firstOrNull()?.toInt()})")
             main.post { listener.onFrame(f) }
         }
     }

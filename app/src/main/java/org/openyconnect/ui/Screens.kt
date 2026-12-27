@@ -1104,7 +1104,8 @@ fun SettingsScreen(s: Settings, a: Actions) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button({ haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.Confirm); a.connect() },
                         Modifier.weight(1f), enabled = !Bike.running && ccu != null) {
-                        if (Bike.running && Bike.status != "Connected") CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        // Only while on screen: hidden tabs stay composed, and a spinner there redraws the app 120 times a second.
+                        if (Bike.running && Bike.status != "Connected" && LocalTabShown.current) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         else Icon(if (Bike.status == "Connected") Icons.Rounded.BluetoothConnected else Icons.Rounded.Bluetooth, null)
                         Spacer(Modifier.width(6.dp))
                         Text(when { !Bike.running -> "Connect"; Bike.status == "Connected" -> "Connected"; else -> "Connecting" })
@@ -1306,7 +1307,8 @@ private fun RawLogPanel() {
     var confirm by remember { mutableStateOf(false) }
     // Refreshed every 2 s while the screen is open, so a tester sees it growing.
     var info by remember { mutableStateOf(0 to 0L) }
-    LaunchedEffect(LocalTabShown.current) { while (true) { info = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { raw.count() to raw.size() }; delay(2000) } }
+    val shown = LocalTabShown.current
+    LaunchedEffect(shown) { while (shown) { info = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { raw.count() to raw.size() }; delay(2000) } }
     Panel(Modifier.fillMaxWidth()) {
         ToggleRow(Icons.Rounded.Storage, "Record raw bike data", "Every packet the bike sends, for testing. Includes your VIN. About 10 MB per hour.", on) {
             on = it; org.openyconnect.RawLog.enable(ctx, it)
@@ -1352,12 +1354,16 @@ private fun Diagnostics(a: Actions) {
     var showLive by remember { mutableStateOf(false) }
     Panel(Modifier.fillMaxWidth().animateContentSize()) {
         Row(Modifier.fillMaxWidth().clickable { showLive = !showLive }, verticalAlignment = Alignment.CenterVertically) {
-            Text("Decoded values (${Bike.live.size})", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+            Text("Decoded values", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
             Icon(if (showLive) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null)
         }
         if (showLive) {
             Spacer(Modifier.height(8.dp))
-            Bike.live.entries.sortedBy { it.key }.forEach { (k, v) ->
+            // Twice a second is plenty to read, and only while this is open on screen.
+            val shown = LocalTabShown.current
+            val values by produceState(Bike.decoded(), shown) { while (shown) { value = Bike.decoded(); delay(500) } }
+            if (values.isEmpty()) Text("Nothing received yet.", style = MaterialTheme.typography.bodySmall)
+            values.entries.sortedBy { it.key }.forEach { (k, v) ->
                 Row(Modifier.padding(vertical = 2.dp)) {
                     Text(k, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(v, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace))

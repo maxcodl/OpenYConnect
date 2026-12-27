@@ -58,7 +58,7 @@ The connection log leaves out names, numbers, message text and the VIN. Raw reco
 | Yamaha YZF-R15M | Y-Connect CCU (factory) | Verified | Development and test bike. |
 | Yamaha YZF-R15 V4 / R15S | Y-Connect CCU on Y-Connect variants | Expected | Same platform as the R15M. Not tested. |
 | Yamaha MT-15 V2 | Y-Connect CCU on Y-Connect variants | Expected | Not tested. |
-| Yamaha Aerox 155 | Y08U-A00 | Partly tested | Connects; engine data looks right at idle. Speed, throttle and dash icons not yet checked on a ride. |
+| Yamaha Aerox 155 | Y08U-A00 | Partly tested | Connects; speed matches the odometer on a short ride. Dash icons (clock, calls, phone battery) not yet checked. |
 | Yamaha FZ-X / RayZR | Y-Connect CCU on Y-Connect variants | Untested | Dash and telemetry fields may differ. |
 
 Tested another Y-Connect bike? Open an issue with the model and what worked (no QR code, passkey or VIN).

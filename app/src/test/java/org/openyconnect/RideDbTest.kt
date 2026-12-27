@@ -81,4 +81,32 @@ class RideDbTest {
         TripStore.put(ctx, trip(1_000))
         assertEquals(1, TripStore.load(ctx).size)
     }
+
+    @Test fun rideInProgressSurvivesAKillAndIsTakenOnce() {
+        TripStore.checkpoint(ctx, trip(1_000, km = 1.0)); TripStore.checkpoint(ctx, trip(1_000, km = 2.0))
+        assertFalse(File(ctx.filesDir, "ride.json").exists())
+        assertEquals(0, TripStore.load(ctx).size) // not a saved ride yet
+        RideDb.close()
+        val back = TripStore.takeCheckpoint(ctx)!!
+        assertEquals(2.0, back.distanceKm, 0.0); assertEquals(2, back.track.size)
+        assertEquals(null, TripStore.takeCheckpoint(ctx))
+    }
+
+    @Test fun finishedRideLeavesNoCheckpoint() {
+        TripStore.checkpoint(ctx, trip(1_000)); TripStore.checkpoint(ctx, null)
+        assertEquals(null, TripStore.takeCheckpoint(ctx))
+    }
+
+    @Test fun rideInProgressFromTheOldVersionIsFound() {
+        File(ctx.filesDir, "ride.json").writeText(TripStore.toJson(listOf(trip(3_000))).toString())
+        assertEquals(3_000L, TripStore.takeCheckpoint(ctx)?.start)
+        assertEquals(null, TripStore.takeCheckpoint(ctx))
+    }
+
+    @Test fun decodedValuesComeFromTheLatestFields() {
+        Bike.latest.clear()
+        fun f(type: Int, id: Int, hex: String) = org.openyconnect.protocol.Frame(type, listOf(org.openyconnect.protocol.Local(id, hex.split(" ").map { it.toInt(16).toByte() }.toByteArray())), 0)
+        Bike.remember(f(0x55, 0x0048, "00 00 03 E8")); Bike.remember(f(0x55, 0x0048, "00 00 03 E9")); Bike.remember(f(0x56, 0x023E, "00 08"))
+        assertEquals("100.1 km", Bike.decoded()["Odometer"]); assertEquals("0.29 L/h", Bike.decoded()["Fuel flow"])
+    }
 }

@@ -33,7 +33,7 @@ data class Telemetry(
                     loadPct = b(27) * 100.0 / 255, ignDeg = b(4) - 30, mapKpa = b(16) * 127.0 / 256, fresh = true,
                 )
                 0x023E -> if (d.size < 2) t else t.copy(fuelMlPerS = ((b(0) shl 8) or b(1)) / 100.0)
-                0x0048 -> if (d.size < 4) t else t.copy(odoKm = d.take(4).fold(0L) { a, x -> (a shl 8) or (x.toLong() and 0xFF) } / 10.0)
+                0x0048 -> if (d.size < 4) t else d.take(4).fold(0L) { a, x -> (a shl 8) or (x.toLong() and 0xFF) }.let { if (it == 0L) t else t.copy(odoKm = it / 10.0) } // 0 = not available (key-off)
                 else -> t
             }
         }

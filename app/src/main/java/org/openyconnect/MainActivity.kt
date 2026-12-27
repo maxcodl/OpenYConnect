@@ -593,7 +593,7 @@ class MainActivity : ComponentActivity() {
         }, "Share log"))
     }
 
-    private fun fullLog() = Bike.live.entries.joinToString("\n") { "${it.key}: ${it.value}" } + "\n\n" + Bike.log
+    private fun fullLog() = Bike.decoded().filterKeys { it != "VIN" }.entries.joinToString("\n") { "${it.key}: ${it.value}" } + "\n\n" + Bike.log
 
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
 }

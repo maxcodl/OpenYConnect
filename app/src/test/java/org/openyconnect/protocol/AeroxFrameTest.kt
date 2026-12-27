@@ -27,4 +27,11 @@ class AeroxFrameTest {
         assertEquals(100.1, t.odoKm!!, 1e-9)
         assertEquals(0.29, t.fuelLph, 0.005)
     }
+
+    /** For about 3 s after key-off the scooter sends 0 for the odometer (seen 2026-12-27). */
+    @Test fun zeroOdometerAtKeyOffIsIgnored() {
+        val off = Frame(0x55, listOf(Local(0x0048, ByteArray(4))), 0)
+        assertEquals(100.1, Telemetry().update(live).update(off).odoKm!!, 1e-9)
+        assertEquals(null, Telemetry().update(off).odoKm) // at power-on it must not become the start of a 1,000 km ride
+    }
 }

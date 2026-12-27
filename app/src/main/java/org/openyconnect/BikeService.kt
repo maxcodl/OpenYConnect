@@ -389,8 +389,7 @@ class BikeService : Service(), BikeLink.Listener {
     }
 
     override fun onFrame(frame: Frame) {
-        val gears = Bike.model.gears
-        Decode.fields(frame).forEach { (k, v) -> if (!gears && k == Decode.GEAR) Bike.live.remove(k) else if (Bike.live[k] != v) Bike.live[k] = v }
+        Bike.remember(frame)
         if (frame.role == 0x6A || frame.type == 0x59) Bike.saveEcu(this, frame)
         if (frame.role == 0x6A) {
             fun u32(id: Int) = frame.local(id)?.data?.take(4)?.fold(0L) { a, b -> (a shl 8) or (b.toLong() and 0xFF) }

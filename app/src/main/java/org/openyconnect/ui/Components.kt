@@ -310,11 +310,10 @@ fun StatusPill(status: String) {
         else -> s.warn
     }
     val c by animateColorAsState(target, label = "status")
-    // Breathing dot only while waiting: it says "working on it", not decoration.
+    // Blinking dot only while waiting: it says "working on it", not decoration.
     val waiting = status != "Connected" && status != "Not connected" && LocalTabShown.current
-    // Transition only exists while waiting; alpha is read in draw, so the pulse never recomposes.
-    val a = if (waiting) rememberInfiniteTransition(label = "pulse").animateFloat(
-        1f, 0.25f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "a") else rememberUpdatedState(1f)
+    // A plain blink, two redraws in 1.6 s: a smooth pulse redrew the screen up to 120 times a second for as long as it waited.
+    val a = produceState(1f, waiting) { value = 1f; while (waiting) { kotlinx.coroutines.delay(800); value = if (value == 1f) 0.3f else 1f } }
     Row(Modifier.clip(CircleShape).background(c.copy(alpha = 0.14f)).border(1.dp, c.copy(alpha = 0.4f), CircleShape)
         .padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(8.dp).drawBehind { drawCircle(c.copy(alpha = a.value)) })

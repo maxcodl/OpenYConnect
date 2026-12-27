@@ -17,8 +17,13 @@ object Bike {
     /** BikeService alive (searching, waiting or connected). */
     var running by mutableStateOf(false)
     var t by mutableStateOf(Telemetry())
-    /** Human-readable decoded fields (diagnostics view). */
-    val live = mutableStateMapOf<String, String>()
+    /** Latest raw value of every field, main thread only. Turned into text only when someone looks, see [decoded]. */
+    val latest = HashMap<Int, Local>()
+    fun remember(f: Frame) { for (l in f.locals) latest[l.id] = l }
+
+    /** Human-readable fields for the diagnostics view and the shared log. */
+    fun decoded(): Map<String, String> = Decode.fields(Frame(0, latest.values.toList(), 0)).toMap()
+        .filterKeys { it != Decode.GEAR || model.gears }
     /** Last seen 6A/59 locals, persisted so the Bike screen works offline. */
     val ecu = mutableStateMapOf<Int, ByteArray>()
     /** Model code from the ECU (F197), null before the first connect. */
@@ -183,13 +188,16 @@ object TripStore {
 
     /** The ride in progress, rewritten every 30 s so a killed app (ANR, OOM) still keeps it. null = ride ended. */
     fun checkpoint(ctx: Context, trip: Trip?) {
-        val f = File(ctx.filesDir, "ride.json")
-        if (trip == null) f.delete() else File(ctx.filesDir, "ride.json.tmp").apply { writeText(toJson(listOf(trip)).toString()); renameTo(f) }
+        runCatching {
+            val db = RideDb.of(ctx)
+            db.transact { db.delete(RideDb.OPEN, null, null); if (trip != null) RideDb.put(db, trip, RideDb.OPEN) }
+        }.onFailure { android.util.Log.e("OYC-Rides", "checkpoint failed", it) }
     }
 
     /** A checkpoint left behind by a killed process, deleted once read. */
     fun takeCheckpoint(ctx: Context): Trip? {
-        val f = File(ctx.filesDir, "ride.json")
-        return runCatching { fromJson(JSONArray(f.readText())).firstOrNull() }.getOrNull().also { f.delete() }
+        val old = File(ctx.filesDir, "ride.json") // from versions before the database
+        val fromFile = if (old.exists()) runCatching { fromJson(JSONArray(old.readText())).firstOrNull() }.getOrNull().also { old.delete() } else null
+        return runCatching { RideDb.all(RideDb.of(ctx), RideDb.OPEN).firstOrNull() }.getOrNull()?.also { checkpoint(ctx, null) } ?: fromFile
     }
 }
