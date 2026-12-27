@@ -23,6 +23,7 @@ android {
         isCoreLibraryDesugaringEnabled = true // Navigation SDK uses java.time / nio APIs
     }
     buildFeatures { compose = true }
+    testOptions { unitTests.isIncludeAndroidResources = true }
     // The app itself is English only; this drops ~80 translations of Google library strings from resources.arsc.
     androidResources { localeFilters += "en" }
     // Compressed dex (the default is stored uncompressed): ~10 MB smaller APK, same install-time AOT compile.
@@ -73,5 +74,6 @@ dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.5")
     baselineProfile(project(":baselineprofile"))
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.18.1") // real SQLite in unit tests
     testImplementation("org.json:json:20240303") // real org.json; the android.jar stub throws in unit tests
 }

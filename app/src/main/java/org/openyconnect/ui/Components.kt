@@ -479,21 +479,37 @@ fun Bars(values: List<Float>, labels: List<String>, color: Color, modifier: Modi
     }
 }
 
-/** rows × cols grid of counts, cell intensity ∝ count. Used for the ECU driving-cycle histogram. */
+/**
+ * Columns on a faint full-height track: count on top, [labels] below. The tallest is solid, the rest softer, so the
+ * main point reads first. Bars grow in once (unless animations are off).
+ */
 @Composable
-fun Heatmap(counts: List<Long>, rows: Int, cols: Int, color: Color, modifier: Modifier = Modifier) {
-    val empty = MaterialTheme.colorScheme.surfaceContainerHighest
-    val top = (counts.maxOrNull() ?: 0L).coerceAtLeast(1L)
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        for (r in 0 until rows) Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            for (col in 0 until cols) {
-                val v = counts.getOrElse(r * cols + col) { 0L }
-                val f = if (v == 0L) 0f else 0.2f + 0.8f * (v.toFloat() / top)
-                Box(Modifier.weight(1f).height(30.dp).clip(RoundedCornerShape(6.dp)).background(if (v == 0L) empty else color.copy(alpha = f)),
-                    contentAlignment = Alignment.Center) {
-                    if (v > 0) Text("$v", style = MaterialTheme.typography.labelSmall,
-                        color = if (f > 0.55f) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface)
+fun ColumnChart(values: List<Long>, labels: List<String>, colors: List<Color>, modifier: Modifier = Modifier) {
+    val c = MaterialTheme.colorScheme
+    val animate = LocalStyle.current.animations
+    val grow = remember { androidx.compose.animation.core.Animatable(if (animate) 0f else 1f) }
+    LaunchedEffect(Unit) { grow.animateTo(1f, spring(dampingRatio = 0.85f, stiffness = 120f)) }
+    val top = (values.maxOrNull() ?: 0L).coerceAtLeast(1L)
+    Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        values.forEachIndexed { i, v ->
+            val best = v == top
+            val col = colors[i]
+            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("%,d".format(v), style = MaterialTheme.typography.titleMedium, maxLines = 1,
+                    color = if (best) c.onSurface else c.onSurfaceVariant)
+                Spacer(Modifier.height(6.dp))
+                Canvas(Modifier.fillMaxWidth().height(130.dp)) {
+                    val r = androidx.compose.ui.geometry.CornerRadius(12.dp.toPx())
+                    drawRoundRect(c.onSurface.copy(alpha = 0.05f), cornerRadius = r)
+                    if (v > 0) {
+                        val h = (size.height * v / top * grow.value).coerceIn(6.dp.toPx(), size.height)
+                        val a = if (best) 1f else 0.7f
+                        drawRoundRect(Brush.verticalGradient(listOf(col.copy(alpha = a), col.copy(alpha = a * 0.45f)), startY = size.height - h, endY = size.height),
+                            Offset(0f, size.height - h), Size(size.width, h), r)
+                    }
                 }
+                Spacer(Modifier.height(6.dp))
+                Text(labels[i], style = MaterialTheme.typography.labelMedium, color = c.onSurfaceVariant, maxLines = 1)
             }
         }
     }

@@ -33,6 +33,7 @@ class BikeService : Service(), BikeLink.Listener {
         fun stop(ctx: Context) = ctx.stopService(Intent(ctx, BikeService::class.java))
         /** Link back within this = same ride (dropout, or a quick key-off at a shop). */
         private const val RIDE_GRACE_MS = 3 * 60_000L
+        private val VIN = Regex("""F190\[[^]]*]""")
         private const val PAUSE = "org.openyconnect.PAUSE"
         private const val RESUME = "org.openyconnect.RESUME"
         private val logDisk = java.util.concurrent.Executors.newSingleThreadExecutor() // one per process; never shut down
@@ -73,7 +74,7 @@ class BikeService : Service(), BikeLink.Listener {
                     prefs.edit().putString("weatherLast", "${w.icon},${w.rainPct},${w.windMs},${w.tempC}").putLong("weatherAt", now).apply()
                     val place = Weather.placeName(this, l.latitude, l.longitude)
                     // Always overwrite: a blank name beats the previous town's name.
-                    main.post { Bike.weather = w; Bike.weatherPlace = place; onLog("Weather → dash: $w ($place)") }
+                    main.post { Bike.weather = w; Bike.weatherPlace = place; onLog("Weather → dash: $w") }
                 }
                 .onFailure { e -> weatherAt = now - 14 * 60_000; main.post { onLog("Weather failed: ${e.message}") } }
         }.start()
@@ -177,7 +178,7 @@ class BikeService : Service(), BikeLink.Listener {
                     .joinToString("") { runCatching { it.readText() }.getOrDefault("") }
                 main.post { Bike.log.insert(0, old); Bike.logTick++ }
             }.start()
-            TripStore.takeCheckpoint(this)?.let { Bike.addTrip(this, it); onLog("Recovered unsaved ride from ${Date(it.start)}") }
+            TripStore.takeCheckpoint(this)?.let { if (!Bike.addTrip(this, it)) TripStore.checkpoint(this, it); onLog("Recovered unsaved ride from ${Date(it.start)}") }
             registerReceiver(btState, android.content.IntentFilter(android.bluetooth.BluetoothAdapter.ACTION_STATE_CHANGED))
             Notify.onEvent = { m -> main.post { onLog(m) } }
             connect()
@@ -285,8 +286,8 @@ class BikeService : Service(), BikeLink.Listener {
     private fun finishRide() {
         main.removeCallbacks(gapTimer); gap.close()
         val ride = recorder?.takeIf { it.worthKeeping }?.snapshot(withTrace = true)
-        ride?.let { Bike.addTrip(this, it) }
-        TripStore.checkpoint(this, null)
+        // Not stored (disk full)? Then the checkpoint stays, to be recovered at the next start.
+        if (ride == null || Bike.addTrip(this, ride)) TripStore.checkpoint(this, null) else onLog("⚠ Ride could not be saved")
         lowFuelWarned = false
         recorder = null; Bike.current = null; lastCheckpoint = 0
         if (ride != null) AutoBackup.run(this)
@@ -315,9 +316,9 @@ class BikeService : Service(), BikeLink.Listener {
 
     /** Fuel left (FuelLog estimate) under the rider's limit: phone notification + a message on the dash, once per ride. */
     private fun checkLowFuel() {
-        val limit = prefs.getFloat("lowFuelL", 1.5f)
+        val limit = prefs.getFloat("lowFuelL", Bike.model.lowFuelL)
         if (limit <= 0f || lowFuelWarned) return
-        val left = Bike.fuelLeft(prefs.getString("fills", "[]") ?: "[]", prefs.getFloat("tankL", 11f).toDouble()) ?: return
+        val left = Bike.fuelLeft(prefs.getString("fills", "[]") ?: "[]", prefs.getFloat("tankL", Bike.model.tankL).toDouble()) ?: return
         if (left >= limit) return
         lowFuelWarned = true
         val msg = "%.1f L left in the tank".format(left)
@@ -338,7 +339,7 @@ class BikeService : Service(), BikeLink.Listener {
     private fun checkService() {
         val odo = org.openyconnect.ui.ecuOdo()?.let { OdoCal.shown(it, OdoCal.parse(prefs.getString("odoCal", "") ?: "")) } ?: return
         val items = Maintenance.load(prefs.getString("service", "") ?: "", prefs.getFloat("oilOdo", -1f).toDouble(),
-            prefs.getInt("oilDay", 0), prefs.getInt("oilEveryKm", 3000), prefs.getInt("oilEveryMonths", 6))
+            prefs.getInt("oilDay", 0), prefs.getInt("oilEveryKm", 3000), prefs.getInt("oilEveryMonths", 6), Bike.model.service)
         val today = java.time.LocalDate.now().toEpochDay()
         val was = Maintenance.parseLevels(prefs.getString("serviceAlerted", "{}") ?: "{}")
         val now = Maintenance.levels(items, odo, today)
@@ -388,7 +389,7 @@ class BikeService : Service(), BikeLink.Listener {
     }
 
     override fun onFrame(frame: Frame) {
-        val gears = Models.hasGears(Bike.modelCode)
+        val gears = Bike.model.gears
         Decode.fields(frame).forEach { (k, v) -> if (!gears && k == Decode.GEAR) Bike.live.remove(k) else if (Bike.live[k] != v) Bike.live[k] = v }
         if (frame.role == 0x6A || frame.type == 0x59) Bike.saveEcu(this, frame)
         if (frame.role == 0x6A) {
@@ -441,7 +442,7 @@ class BikeService : Service(), BikeLink.Listener {
             lastLiveLog[frame.type] = now
         }
         lastLogged[frame.type] = payload
-        onLog("RX $frame")
+        onLog("RX $frame".replace(VIN, "F190[hidden]"))
     }
 
     private val lastLiveLog = HashMap<Int, Long>()

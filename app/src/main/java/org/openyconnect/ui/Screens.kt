@@ -133,7 +133,7 @@ fun RideScreen(s: Settings, acts: Actions, onPair: () -> Unit) {
     // Derived, so the screen root recomposes only when these flip, not on every telemetry update.
     val atShift by remember { derivedStateOf { Bike.t.rpm >= s.shiftRpm } }
     LaunchedEffect(atShift) {
-        if (atShift && s.shiftBuzz) ctx.getSystemService(VibratorManager::class.java).defaultVibrator
+        if (atShift && s.shiftBuzz && Bike.model.gears) ctx.getSystemService(VibratorManager::class.java).defaultVibrator
             .vibrate(VibrationEffect.createWaveform(longArrayOf(0, 60, 50, 60), -1))
     }
     // ECU gear needs throttle + speed; hold the last real gear while coasting, N when stopped.
@@ -181,7 +181,7 @@ fun RideScreen(s: Settings, acts: Actions, onPair: () -> Unit) {
                 for (w in listOfNotNull(a, b)) {
                     val idx = layout.indexOf(w)
                     Column((if (w.wide) Modifier.fillMaxWidth() else Modifier.weight(1f)).reveal(idx)) {
-                        Accent(w.color) { RideWidget(w, s, acts, u, lastGear.takeIf { org.openyconnect.protocol.Models.hasGears(Bike.modelCode) }, Modifier.fillMaxWidth()) }
+                        Accent(w.color) { RideWidget(w, s, acts, u, lastGear.takeIf { Bike.model.gears }, Modifier.fillMaxWidth()) }
                         if (edit) EditBar(
                             canUp = idx > 0, canDown = idx < layout.lastIndex,
                             canResize = Widgets.catalog[w.id]!!.second,
@@ -425,10 +425,82 @@ private fun GearBadge(gear: String) {
     }
 }
 
+/** Title, one-sentence takeaway, then the chart. */
+@Composable
+private fun UsagePanel(icon: ImageVector, title: String, big: String, says: String, chart: @Composable ColumnScope.() -> Unit) {
+    val c = MaterialTheme.colorScheme
+    Panel(Modifier.fillMaxWidth().padding(top = gap)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, null, Modifier.size(20.dp), tint = c.primary); Spacer(Modifier.width(8.dp))
+            Text(title, style = MaterialTheme.typography.titleMedium)
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(big, style = MaterialTheme.typography.headlineMedium, color = c.primary)
+            Spacer(Modifier.width(12.dp))
+            Text(says, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+        }
+        Spacer(Modifier.height(16.dp))
+        chart()
+    }
+}
+
+@Composable
+private fun AxisEnds(from: String, to: String, modifier: Modifier = Modifier) {
+    val c = MaterialTheme.colorScheme.onSurfaceVariant
+    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(from, style = MaterialTheme.typography.labelMedium, color = c)
+        Box(Modifier.weight(1f).padding(horizontal = 8.dp).height(1.dp).background(c.copy(alpha = 0.3f)))
+        Text("$to →", style = MaterialTheme.typography.labelMedium, color = c)
+    }
+}
+
+@Composable
+private fun EngineStartsPanel(starts: List<Long>) {
+    val pct = org.openyconnect.protocol.Usage.warmestPct(starts) ?: return
+    val used = org.openyconnect.protocol.Usage.used(starts)
+    UsagePanel(Icons.Rounded.Thermostat, "Engine warmth when you start", "$pct%",
+        "of your %,d starts were with the engine at its warmest, usually a restart soon after riding.".format(starts.sum())) {
+        val total = starts.sum()
+        // Blue to orange, cool to warm.
+        val colors = used.indices.map { androidx.compose.ui.graphics.lerp(Color(0xFF4C8DFF), Color(0xFFFF7A3D), if (used.size > 1) it / (used.size - 1f) else 1f) }
+        ColumnChart(used, used.map { "%.0f%%".format(it * 100.0 / total) }, colors)
+        Spacer(Modifier.height(10.dp))
+        AxisEnds("Cooler engine", "Warmer engine")
+        Spacer(Modifier.height(8.dp))
+        Text("Top: number of starts. Bottom: share of all starts.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/** From the app's own rides, so in real distances. */
+@Composable
+private fun RideLengthPanel(units: Units) {
+    val c = MaterialTheme.colorScheme
+    val rides = Bike.trips
+    val groups = remember(rides, units.distLabel) { org.openyconnect.protocol.Usage.byDistance(rides.map { units.dist(it.distanceKm) }) }
+    if (rides.isEmpty()) return Panel(Modifier.fillMaxWidth().padding(top = gap)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Rounded.Route, null, Modifier.size(20.dp), tint = c.primary); Spacer(Modifier.width(8.dp))
+            Text("How long your rides are", style = MaterialTheme.typography.titleMedium)
+        }
+        Spacer(Modifier.height(6.dp))
+        Text("Fills in as the app records your rides.", style = MaterialTheme.typography.bodyMedium, color = c.onSurfaceVariant)
+    }
+    UsagePanel(Icons.Rounded.Route, "How long your rides are", fmt(rides.sumOf { units.dist(it.distanceKm) } / rides.size, 1),
+        "${units.distLabel} on average, over ${rides.size} recorded ${if (rides.size == 1) "ride" else "rides"}.") {
+        ColumnChart(groups.map { it.toLong() }, org.openyconnect.protocol.Usage.DISTANCE_LABELS, groups.map { c.primary })
+        Spacer(Modifier.height(8.dp))
+        Text("Top: number of rides. Bottom: ${units.distLabel} per ride.", style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant)
+    }
+}
+
 /** Nickname if set, else the model the ECU reports (F197), else the app name before first connect. */
 fun bikeTitle(s: Settings): String = s.bikeName.ifBlank { modelName() }
 
-fun modelName() = org.openyconnect.protocol.Models.name(Bike.modelCode) ?: "OpenYConnect"
+/** "Scooter" or "Bike", for titles. */
+fun vehicleWord() = if (Bike.model.gears) "Bike" else "Scooter"
+
+fun modelName() = if (Bike.modelCode == null) "OpenYConnect" else Bike.model.name
 
 // ---------------------------------------------------------------- Trips
 
@@ -650,7 +722,7 @@ private fun TripSheet(shown: Trip, u: Units, onClose: () -> Unit) {
         }
     }
     if (confirm) AlertDialog(onDismissRequest = { confirm = false },
-        title = { Text("Delete this ride?") }, text = { Text("It is removed from trips and fuel history. This can't be undone.") },
+        title = { Text("Delete this ride?") }, text = { Text("It is removed from trips and fuel history. The fuel it used still counts in the tank estimate. This can't be undone.") },
         confirmButton = { TextButton({ Bike.deleteTrip(ctx, trip); confirm = false; onClose() }) { Text("Delete") } },
         dismissButton = { TextButton({ confirm = false }) { Text("Keep") } })
 }
@@ -785,7 +857,7 @@ private fun TankPanel(s: Settings, avgKmL: Double?, cur: String) {
             val low = left < s.lowFuelL
             Row(verticalAlignment = Alignment.Bottom) {
                 Text("%.1f".format(left), style = MaterialTheme.typography.displayMedium, color = if (low) LocalStyle.current.warn else MaterialTheme.colorScheme.onSurface)
-                Text(" of %.0f L".format(s.tankL), Modifier.padding(bottom = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(" of ${fmt(s.tankL.toDouble(), if (s.tankL % 1f == 0f) 0 else 1)} L", Modifier.padding(bottom = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.weight(1f))
                 avgKmL?.let { a ->
                     Column(horizontalAlignment = Alignment.End) {
@@ -885,12 +957,12 @@ fun BikeScreen(s: Settings) {
     val e = Bike.ecu
     val units = s.units
     if (e.isEmpty()) {
-        Screen("Bike") {
+        Screen(vehicleWord()) {
             EmptyState(Icons.Rounded.TwoWheeler, "No ECU data yet", "Connect once and the bike sends its identity and lifetime records. They stay here offline.")
         }
         return
     }
-    LazyScreen("Bike") {
+    LazyScreen(vehicleWord()) {
         item {
             val model = e[0xF197]?.let { String(it, Charsets.US_ASCII).trim() }
             Panel(Modifier.fillMaxWidth()) {
@@ -922,29 +994,10 @@ fun BikeScreen(s: Settings) {
             OdoMatch(s)
         }
         item {
-            e[0xFF65]?.let { d ->
-                val bins = (0 until 12).map { u(d, 32 + it * 2, 2).toFloat() }
-                Panel(Modifier.fillMaxWidth().padding(top = gap)) {
-                    Label("Engine temperature at start")
-                    Spacer(Modifier.height(4.dp))
-                    Text("How warm the engine was each time it started, ECU ranges 1 to 12 (cold to hot).",
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Spacer(Modifier.height(12.dp))
-                    Bars(bins, (1..12).map { "$it" }, MaterialTheme.colorScheme.primary, Modifier.fillMaxWidth().height(140.dp))
-                }
-            }
+            e[0xFF65]?.let { d -> EngineStartsPanel((0 until 12).map { u(d, 32 + it * 2, 2) }) }
         }
         item {
-            e[0xFF62]?.let { d ->
-                Panel(Modifier.fillMaxWidth().padding(top = gap)) {
-                    Label("Ride length map")
-                    Spacer(Modifier.height(4.dp))
-                    Text("Every finished ride adds one to a cell, binned by the ECU by duration and distance.",
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Spacer(Modifier.height(12.dp))
-                    Heatmap((0 until 30).map { u(d, it * 2, 2) }, 6, 5, MaterialTheme.colorScheme.primary, Modifier.fillMaxWidth())
-                }
-            }
+            RideLengthPanel(units)
         }
         item {
             Text("${e.size} ECU records stored on this phone.", Modifier.padding(top = 12.dp, start = 4.dp),
@@ -1103,14 +1156,15 @@ fun SettingsScreen(s: Settings, a: Actions) {
         }
         item {
             Panel(Modifier.fillMaxWidth()) {
-                Label("Shift light")
+                val gears = Bike.model.gears
+                Label(if (gears) "Shift light" else "RPM red zone")
                 Row(verticalAlignment = Alignment.Bottom) {
                     Text("%,d".format(s.shiftRpm), style = MaterialTheme.typography.headlineMedium)
                     Text(" rpm", Modifier.padding(bottom = 4.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                Text("The tach turns amber 1,500 rpm before this and flashes red at it.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(if (gears) "The tach turns amber 1,500 rpm before this and flashes red at it." else "The dial turns amber 1,500 rpm before this and red at it.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Slider(s.shiftRpm.toFloat(), { s.shiftRpm = (it / 250).toInt() * 250 }, valueRange = 6000f..11500f, steps = 21)
-                ToggleRow(Icons.Rounded.Vibration, "Vibrate at shift point", "Short double buzz each time", s.shiftBuzz) { s.shiftBuzz = it }
+                if (gears) ToggleRow(Icons.Rounded.Vibration, "Vibrate at shift point", "Short double buzz each time", s.shiftBuzz) { s.shiftBuzz = it }
                 Spacer(Modifier.height(8.dp))
                 ToggleRow(Icons.Rounded.LightMode, "Keep screen on", "While the app is open", s.keepOn) { s.keepOn = it }
                 Spacer(Modifier.height(12.dp))
@@ -1206,7 +1260,7 @@ fun SettingsScreen(s: Settings, a: Actions) {
             Diagnostics(a)
         }
         item {
-            Text("OpenYConnect 0.10. Independent open-source project, not made or endorsed by Yamaha.",
+            Text("OpenYConnect 0.11. Independent open-source project, not made or endorsed by Yamaha.",
                 Modifier.padding(top = 20.dp, start = 4.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }

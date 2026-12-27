@@ -77,7 +77,7 @@ class NotifListener : NotificationListenerService() {
             e.getParcelableArrayList<android.os.Parcelable>(Notification.EXTRA_PEOPLE_LIST)?.let { addAll(it) }
             add(e.get("android.callPerson"))
         }
-        if (!loggedDialer) { loggedDialer = true; Notify.onEvent?.invoke("Dialer notification extras: ${e.keySet().joinToString()} people=$raw") }
+        if (!loggedDialer) { loggedDialer = true; Notify.onEvent?.invoke("Dialer notification extras: ${e.keySet().joinToString()} people=${raw.size}") }
         for (r in raw) {
             val uri = when (r) { is android.app.Person -> r.uri; is String -> r; else -> null } ?: continue
             val u = android.net.Uri.parse(uri)
@@ -99,7 +99,7 @@ class NotifListener : NotificationListenerService() {
             // A half-filled re-post parses to nothing: keep showing the last good step instead of blanking the dash.
             MapsParser.parse(fields)?.let { NaviState.step = it }
             if (prev?.instruction != NaviState.step?.instruction)
-                Notify.onEvent?.invoke("Navi ← Maps: ${fields.joinToString(" | ")} → ${NaviState.step}")
+                Notify.onEvent?.invoke("Navi ← Maps: ${NaviState.step?.brief}")
             return
         }
         if (!Notify.connected) return

@@ -105,6 +105,10 @@ private enum class Tab(val label: String, val icon: ImageVector) {
     BIKE("Bike", Icons.Rounded.TwoWheeler), SETTINGS("Settings", Icons.Rounded.Settings),
 }
 
+/** The vehicle tab follows what is paired. */
+private val Tab.shownIcon get() = if (this == Tab.BIKE && !Bike.model.gears) Icons.Rounded.Moped else icon
+private val Tab.shownLabel get() = if (this == Tab.BIKE) vehicleWord() else label
+
 class MainActivity : ComponentActivity() {
     private val prefs by lazy { getSharedPreferences("bike", MODE_PRIVATE) }
     private val settings by lazy { Settings(prefs) }
@@ -116,6 +120,7 @@ class MainActivity : ComponentActivity() {
         AutoBackup.run(this)
         setContent {
             val s = settings
+            LaunchedEffect(Bike.modelCode) { s.reload() } // first connect tells us the model
             LaunchedEffect(s.keepOn) {
                 if (s.keepOn) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -307,7 +312,7 @@ class MainActivity : ComponentActivity() {
         OnPanel { NavigationBar(modifier.navMaterial(RectangleShape, glass, edges = false), containerColor = Color.Transparent) {
             Tab.entries.forEach { t ->
                 val labels = LocalStyle.current.navLabels
-                NavigationBarItem(t == tab, { onTab(t) }, { Icon(t.icon, t.label) }, label = if (labels == "none") null else { { Text(t.label) } },
+                NavigationBarItem(t == tab, { onTab(t) }, { Icon(t.shownIcon, t.shownLabel) }, label = if (labels == "none") null else { { Text(t.shownLabel) } },
                     alwaysShowLabel = labels == "all",
                     colors = NavigationBarItemDefaults.colors(indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f),
                         selectedIconColor = MaterialTheme.colorScheme.primary, selectedTextColor = MaterialTheme.colorScheme.primary))
@@ -453,14 +458,14 @@ class MainActivity : ComponentActivity() {
                         .semantics(mergeDescendants = true) { role = Role.Tab; selected = sel; onClick { onTab(t); true } }
                     when (s.navLabels) {
                         "all" -> Column(item, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                            Icon(t.icon, t.label, tint = color)
-                            Text(t.label, color = color, style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false)
+                            Icon(t.shownIcon, t.shownLabel, tint = color)
+                            Text(t.shownLabel, color = color, style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false)
                         }
                         else -> Row(item.clipToBounds(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                            Icon(t.icon, t.label, tint = color)
+                            Icon(t.shownIcon, t.shownLabel, tint = color)
                             if (sel && s.navLabels == "selected") {
                                 Spacer(Modifier.width(8.dp))
-                                Text(t.label, color = color, style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false)
+                                Text(t.shownLabel, color = color, style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false)
                             }
                         }
                     }

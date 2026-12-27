@@ -42,7 +42,14 @@ The official Y-Connect app must not be connected to the bike at the same time.
 - Android 12 (API 31) or newer
 - A bike with a Yamaha Y-Connect unit (see [Supported Motorcycles](#supported-motorcycles))
 
-Permissions: Bluetooth (connect to the bike), location (trip traces, parking, navigation), notifications and notification access (forward calls, messages and maps to the dash), phone, contacts, call log and SMS (caller names, call control, auto-reply). Everything stays on the device.
+Permissions: Bluetooth (connect to the bike), location (trip traces, parking, navigation), notifications and notification access (forward calls, messages and maps to the dash), phone, contacts, call log and SMS (caller names, call control, auto-reply). There is no account and no server of ours. These features do contact outside services, and only while in use:
+
+- Weather (on by default while connected) sends your position, rounded to about 1 km, to Open-Meteo, and to OpenStreetMap's Nominatim for the place name if the phone can't find it.
+- Maps load tiles from OpenStreetMap, OpenFreeMap or, for satellite, Esri, which shows them the area you look at.
+- Search and routing without a Google key send your search text, position and destination to Photon, Nominatim and Valhalla (OpenStreetMap community servers).
+- With your own Google key, navigation goes through Google.
+
+The connection log leaves out names, numbers, message text and the VIN. Raw recordings (Settings, Diagnostics; off in release builds) contain the VIN.
 
 ## Supported Motorcycles
 
@@ -51,7 +58,8 @@ Permissions: Bluetooth (connect to the bike), location (trip traces, parking, na
 | Yamaha YZF-R15M | Y-Connect CCU (factory) | Verified | Development and test bike. |
 | Yamaha YZF-R15 V4 / R15S | Y-Connect CCU on Y-Connect variants | Expected | Same platform as the R15M. Not tested. |
 | Yamaha MT-15 V2 | Y-Connect CCU on Y-Connect variants | Expected | Not tested. |
-| Yamaha FZ-X / Aerox 155 / RayZR | Y-Connect CCU on Y-Connect variants | Untested | Dash and telemetry fields may differ. |
+| Yamaha Aerox 155 | Y08U-A00 | Partly tested | Connects; engine data looks right at idle. Speed, throttle and dash icons not yet checked on a ride. |
+| Yamaha FZ-X / RayZR | Y-Connect CCU on Y-Connect variants | Untested | Dash and telemetry fields may differ. |
 
 Tested another Y-Connect bike? Open an issue with the model and what worked (no QR code, passkey or VIN).
 

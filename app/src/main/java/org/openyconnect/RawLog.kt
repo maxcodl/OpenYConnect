@@ -1,45 +1,65 @@
 package org.openyconnect
 
+import android.database.sqlite.SQLiteDatabase
 import java.io.File
-import java.io.FileOutputStream
 
 /**
- * Every Bluetooth packet the CCU sends, untouched, for working out unknown fields: one CSV per connection
- * ("ms,hex"). Each line goes straight to the file, so a killed app loses nothing. At [maxBytes] in total it
- * stops instead of deleting older recordings. Only what the bike sends: our own packets hold the passkey and messages.
+ * Every Bluetooth packet the CCU sends, untouched, for working out unknown fields. Kept in its own database so its
+ * size never slows the rides. Written once a second in one go: a killed app loses at most that. At [maxBytes] it stops
+ * instead of deleting older recordings. Only what the bike sends: our own packets hold the passkey and messages.
  */
-class RawLog(private val dir: File, private val maxBytes: Long = 1_000_000_000) {
-    private var out: FileOutputStream? = null
-    private var total = 0L
+class RawLog(private val file: File, private val maxBytes: Long = 1_000_000_000) {
+    private var db: SQLiteDatabase? = null
+    private var session = 0L // start time of this connection; 0 = none
+    private var written = 0L
+    private val waiting = ArrayList<Pair<Long, ByteArray>>()
 
-    @Synchronized fun add(ms: Long, bytes: ByteArray) {
-        val line = "$ms," + bytes.joinToString("") { "%02X".format(it) } + "\n"
-        val o = out ?: open(ms)
-        if (total + line.length > maxBytes) return
-        o.write(line.toByteArray()); total += line.length
-    }
-
-    private fun open(ms: Long): FileOutputStream {
-        dir.mkdirs()
-        total = size()
-        return FileOutputStream(File(dir, "ccu-$ms.csv"), true).also {
-            out = it
-            if (total + HEADER.length <= maxBytes) { it.write(HEADER.toByteArray()); total += HEADER.length }
+    private fun open(): SQLiteDatabase = db ?: run {
+        file.parentFile?.mkdirs()
+        SQLiteDatabase.openOrCreateDatabase(file, null).also {
+            it.enableWriteAheadLogging()
+            it.execSQL("CREATE TABLE IF NOT EXISTS sessions (id INTEGER PRIMARY KEY)")
+            it.execSQL("CREATE TABLE IF NOT EXISTS packets (session INTEGER NOT NULL, ms INTEGER NOT NULL, data BLOB NOT NULL)")
+            db = it
         }
     }
 
-    /** Connection over: the next packet starts a new file. */
-    @Synchronized fun close() { out?.close(); out = null }
+    @Synchronized fun add(ms: Long, bytes: ByteArray) {
+        if (session == 0L) session = ms
+        waiting += ms to bytes
+        if (ms - written >= BATCH_MS || ms < written) { flush(); written = ms }
+    }
 
-    fun size() = dir.listFiles().orEmpty().sumOf { it.length() }
-    fun count() = dir.listFiles().orEmpty().size
+    private fun flush() {
+        if (waiting.isEmpty()) return
+        try {
+            if (size() >= maxBytes) return
+            val d = open()
+            d.transact {
+                d.execSQL("INSERT OR IGNORE INTO sessions VALUES (?)", arrayOf<Any>(session))
+                d.compileStatement("INSERT INTO packets VALUES (?, ?, ?)").use { st ->
+                    for ((ms, b) in waiting) { st.bindLong(1, session); st.bindLong(2, ms); st.bindBlob(3, b); st.executeInsert() }
+                }
+            }
+        } finally { waiting.clear() } // a full disk drops this second, it doesn't pile up in memory
+    }
 
-    @Synchronized fun clear() { close(); dir.listFiles().orEmpty().forEach { it.delete() } }
+    /** Connection over: the next packet starts a new session. */
+    @Synchronized fun close() {
+        try { flush() } finally { db?.close(); db = null; session = 0; written = 0 }
+    }
+
+    fun size() = listOf("", "-wal").sumOf { File(file.path + it).length() }
+
+    /** Connections recorded. */
+    @Synchronized fun count(): Int = if (!file.exists()) 0 else android.database.DatabaseUtils.queryNumEntries(open(), "sessions").toInt()
+
+    @Synchronized fun clear() { waiting.clear(); close(); SQLiteDatabase.deleteDatabase(file) }
 
     companion object {
-        private const val HEADER = "ms,hex\n"
+        private const val BATCH_MS = 1000L
         @Volatile private var shared: RawLog? = null
-        fun of(ctx: android.content.Context) = shared ?: synchronized(this) { shared ?: RawLog(File(ctx.filesDir, "raw")).also { shared = it } }
+        fun of(ctx: android.content.Context) = shared ?: synchronized(this) { shared ?: RawLog(ctx.getDatabasePath("raw.db")).also { shared = it } }
 
         /** On by default in test (debug) builds, off in releases. */
         fun enabled(ctx: android.content.Context) = ctx.getSharedPreferences("bike", android.content.Context.MODE_PRIVATE)

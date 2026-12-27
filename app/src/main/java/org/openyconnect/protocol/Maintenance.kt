@@ -54,8 +54,8 @@ object Maintenance {
     }
 
     /** Saved list; on first run the defaults, with the old engine-oil reminder carried into oil and filter if it was set. */
-    fun load(json: String, oilOdo: Double, oilDay: Int, oilEveryKm: Int, oilEveryMonths: Int): List<Item> {
-        if (json.isNotBlank()) return parse(json)
+    fun load(json: String, oilOdo: Double, oilDay: Int, oilEveryKm: Int, oilEveryMonths: Int, defaults: List<Item> = Maintenance.defaults): List<Item> {
+        if (json.isNotBlank()) return parse(json, defaults)
         if (oilOdo < 0) return defaults
         val days = (oilEveryMonths * 30.44).toInt()
         return defaults.map {
@@ -63,7 +63,7 @@ object Maintenance {
         }
     }
 
-    fun parse(s: String): List<Item> = runCatching {
+    fun parse(s: String, defaults: List<Item> = Maintenance.defaults): List<Item> = runCatching {
         val a = JSONArray(s)
         (0 until a.length()).map { a.getJSONObject(it) }.map { o ->
             Item(o.getLong("id"), o.getString("name"), o.optInt("km"), o.optInt("days"), o.optDouble("odo", -1.0), o.optInt("day"))

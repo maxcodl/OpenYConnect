@@ -36,7 +36,10 @@ object Navi {
         val destMeters: Int = 0,
         val destSeconds: Int = 0,
         val next: Pair<Int, Int>? = null, // (maneuver, meters) of the one after
-    )
+    ) {
+        /** For the log: no road names. */
+        val brief get() = "maneuver $maneuver in $meters m"
+    }
 
     /** Stock NaviUtil rounding: <100 m in 10 m, <600 m in 50 m, <10 km in 0.1 km, then whole km. Returns (value×10, unit). */
     fun metric(m: Int): Pair<Int, Int> = when {

@@ -137,7 +137,7 @@ object OsmNav {
             result.onSuccess {
                 route = it; dest = to; lastIdx = 0; offCount = 0; lastFixAt = 0; version++
                 GNav.setOsm(true, to.title); GNav.status = ""
-                Notify.onEvent?.invoke("Navi: OSM route to ${to.title}")
+                Notify.onEvent?.invoke("Navi: OSM route started")
                 update(from)
             }.onFailure { GNav.status = if (it is java.io.IOException) "No internet" else "No route found" }
         }
@@ -177,6 +177,6 @@ object OsmNav {
         NaviState.step = Navi.Step(maneuver(s.type), (r.cum[s.beginIdx] - progress).toInt(), s.text, s.exit.coerceIn(0, 15), left,
             max(1.0, r.seconds * left / max(total, 1.0)).toInt(),
             n?.let { maneuver(it.type) to (r.cum[it.beginIdx] - r.cum[s.beginIdx]).toInt() })
-        if (prev?.instruction != s.text || prev.maneuver != maneuver(s.type)) Notify.onEvent?.invoke("Navi ← OSM: ${NaviState.step}")
+        if (prev?.instruction != s.text || prev.maneuver != maneuver(s.type)) Notify.onEvent?.invoke("Navi ← OSM: ${NaviState.step?.brief}")
     }
 }

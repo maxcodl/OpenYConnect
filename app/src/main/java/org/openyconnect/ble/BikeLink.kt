@@ -73,12 +73,12 @@ class BikeLink(
 
     fun start() {
         if (mac != null) {
-            log("Waiting for bike $mac")
+            log("Waiting for bike")
             gatt = adapter.getRemoteDevice(mac).connectGatt(ctx, true, cb, BluetoothDevice.TRANSPORT_LE)
             return
         }
         val names = Pairing.advertisedNames(creds.ccuId)
-        log("Scanning for ${names.joinToString(" / ")}…")
+        log("Scanning for ${names.joinToString(" / ") { it.substringBefore('_') }}…")
         val filter = names.map { ScanFilter.Builder().setDeviceName(it).build() }
         val settings = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_POWER).build()
         // Null when Bluetooth is off (BikeService checks first; this guards a race with the user toggling it).
@@ -89,8 +89,8 @@ class BikeLink(
                 stopScan()
                 val dev = r.device
                 // SCCU2 path in the stock app bonds before auth (createBondProcess).
-                if (dev.bondState != BluetoothDevice.BOND_BONDED) { log("Bonding ${dev.address}"); dev.createBond() }
-                log("Connecting ${dev.address}")
+                if (dev.bondState != BluetoothDevice.BOND_BONDED) { log("Bonding"); dev.createBond() }
+                log("Connecting to ${r.scanRecord?.deviceName?.substringBefore('_')}, signal ${r.rssi} dBm")
                 listener.onDevice(dev.address)
                 gatt = dev.connectGatt(ctx, false, cb, BluetoothDevice.TRANSPORT_LE)
             }
@@ -141,7 +141,7 @@ class BikeLink(
             write(NaviState.frame(naviCounter++ and 0xFF))
             val st = NaviState.step
             val key = st?.let { "${it.maneuver}|${it.instruction}" }
-            if (key != lastNaviKey) { lastNaviKey = key; log(if (st == null) "TX 0x60 navi: idle/stopped" else "TX 0x60 navi: $st") }
+            if (key != lastNaviKey) { lastNaviKey = key; log(if (st == null) "TX 0x60 navi: idle/stopped" else "TX 0x60 navi: ${st.brief}") }
             main.postDelayed(this, Notify.TEL_INTERVAL_MS)
         }
     }

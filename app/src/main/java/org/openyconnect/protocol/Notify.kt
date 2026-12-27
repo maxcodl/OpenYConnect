@@ -47,7 +47,7 @@ object Notify {
         title = when (pkg) { in SMS_APPS -> "SMS"; GMAIL -> "Gmail"; else -> appLabel }
         sender = from; text = body
         sendsLeft = 2; bumpSeq = true
-        onEvent?.invoke("Notify → bike: $title / $sender: ${body.take(40)}")
+        onEvent?.invoke("Notify → bike: $title message, ${body.length} characters")
     }
 
     @Synchronized fun messageRemoved(pkg: String) {
@@ -80,7 +80,7 @@ object Notify {
             callName = t
             if (callNumber.isEmpty()) callNumber = num
         }
-        if (callName + callNumber != before && prevCall == 1) onEvent?.invoke("Caller $callName / $callNumber ${now - ringAt} ms after ringing")
+        if (callName + callNumber != before && prevCall == 1) onEvent?.invoke("Caller ${if (callName.isEmpty()) "number" else "name"} ready ${now - ringAt} ms after ringing")
     }
 
     /**
@@ -103,7 +103,7 @@ object Notify {
             if (num.isEmpty()) return
             callName = t; callNumber = num
         }
-        if (callName + callNumber != before && prevCall == 1) onEvent?.invoke("Caller $callName / $callNumber ${System.currentTimeMillis() - ringAt} ms after ringing")
+        if (callName + callNumber != before && prevCall == 1) onEvent?.invoke("Caller ${if (callName.isEmpty()) "number" else "name"} ready ${System.currentTimeMillis() - ringAt} ms after ringing")
     }
 
     val inCall get() = prevCall != 0

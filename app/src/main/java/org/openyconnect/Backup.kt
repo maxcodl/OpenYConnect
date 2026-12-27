@@ -27,6 +27,7 @@ object Backup {
         if (full) {
             o.put("ecu", prefsToJson(ctx.getSharedPreferences("ecu", Context.MODE_PRIVATE)) { true })
             o.put("trips", TripStore.toJson(Bike.trips))
+            o.put("burned", JSONObject().apply { Bike.burned.forEach { (start, ml) -> put(start.toString(), ml) } })
             wallpaper(ctx).takeIf { it.exists() }?.let { o.put("wallpaper", Base64.encodeToString(it.readBytes(), Base64.NO_WRAP)) }
         }
         return o.toString()
@@ -46,8 +47,9 @@ object Backup {
         val ecu = parse { o.optJSONObject("ecu")?.let { jsonToPrefs(it, ctx.getSharedPreferences("ecu", Context.MODE_PRIVATE), clear = true) } }
         val trips = parse { TripStore.fromJson(o.optJSONArray("trips") ?: JSONArray()) }
         val wpBytes = parse { o.optString("wallpaper").takeIf { it.isNotEmpty() }?.let { Base64.decode(it, Base64.NO_WRAP) } }
+        val burned = parse { o.optJSONObject("burned")?.let { b -> b.keys().asSequence().associate { it.toLong() to b.getDouble(it) } }.orEmpty() }
+        TripStore.replaceAll(ctx, trips, burned) // first: it can fail (disk full), and then nothing has changed
         bike.commit(); ecu?.commit()
-        TripStore.save(ctx, trips)
         val wp = wallpaper(ctx)
         wpBytes?.let { wp.writeBytes(it) } ?: wp.delete()
         Bike.reload(ctx)

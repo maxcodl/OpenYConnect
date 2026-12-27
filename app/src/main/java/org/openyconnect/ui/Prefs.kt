@@ -19,11 +19,21 @@ class Settings(private val p: SharedPreferences) {
     /** Re-reads everything from disk: another activity's copy of Settings may have changed it. */
     fun reload() = registry.forEach { it.reload() }
 
+    init {
+        // Older versions wrote every look default to disk, which would pin the R15M's rpm scale on any vehicle.
+        if (!p.contains("modelDefaults")) p.edit().apply { if (p.getInt("gaugeMax", 0) == 12000) remove("gaugeMax") }.putBoolean("modelDefaults", true).apply()
+    }
+
+    /** Defaults that depend on the paired vehicle, used until the rider sets a value. Call [reload] when the model changes. */
+    private fun modelDefault(key: String): Any? = org.openyconnect.Bike.model.let { m ->
+        when (key) { "tankL" -> m.tankL; "lowFuelL" -> m.lowFuelL; "shiftRpm" -> m.redRpm; "gaugeMax" -> m.maxRpm; else -> null }
+    }
+
     private inner class Pref<T>(val key: String, val def: T, val look: Boolean) : ReadWriteProperty<Any?, T> {
         private val state = mutableStateOf(read())
         init { registry += this }
         @Suppress("UNCHECKED_CAST")
-        fun read(): T = when (def) {
+        fun read(): T = when (val def = modelDefault(key) ?: def) {
             is Int -> p.getInt(key, def); is Float -> p.getFloat(key, def); is Boolean -> p.getBoolean(key, def)
             is String -> p.getString(key, def); else -> error("type")
         } as T
@@ -140,7 +150,7 @@ class Settings(private val p: SharedPreferences) {
     var navVoice by pref("navVoice", true)        // spoken guidance (to the Bluetooth headset when connected)
     var weather by pref("weather", true)         // dash weather page from Open-Meteo
     var autoReply by pref("autoReply", false)    // text a saved contact back when you cut their call with the bike's button
-    var tankL by pref("tankL", 11f)                // R15M tank
+    var tankL by pref("tankL", 11f)
     var fills by pref("fills", "[]")               // FuelLog fill-ups (JSON)
     var lowFuelL by pref("lowFuelL", 1.5f)         // warn below this many litres left; 0 = off
 
@@ -154,7 +164,7 @@ class Settings(private val p: SharedPreferences) {
     var service by pref("service", "")             // Maintenance items (JSON), "" = never saved
     var serviceSeen by pref("serviceSeen", "{}")   // level per item the full-screen warning was dismissed at (JSON)
     var serviceItems: List<Maintenance.Item>
-        get() = Maintenance.load(service, oilOdo.toDouble(), oilDay, oilEveryKm, oilEveryMonths)
+        get() = Maintenance.load(service, oilOdo.toDouble(), oilDay, oilEveryKm, oilEveryMonths, org.openyconnect.Bike.model.service)
         set(v) { service = Maintenance.encode(v) }
     var odoCal by pref("odoCal", "")             // "ecuKm:dashKm;…" rider-entered dash readings (OdoCal)
     var qr by pref("qr", "")
@@ -183,7 +193,7 @@ class Settings(private val p: SharedPreferences) {
     fun applySaved(name: String, json: JSONObject) {
         val values = json.keys().asSequence().associateWith { json.get(it) }
         val e = p.edit()
-        for (r in registry.filter { it.look }) r.put(e, values[r.key]?.let { coerce(it, r.def) } ?: r.def)
+        for (r in registry.filter { it.look }) values[r.key]?.let { r.put(e, coerce(it, r.def)) } ?: e.remove(r.key)
         e.putString("preset", name)
         e.apply()
         registry.forEach { it.reload() }

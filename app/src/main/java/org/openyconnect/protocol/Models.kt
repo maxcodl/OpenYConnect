@@ -1,16 +1,40 @@
 package org.openyconnect.protocol
 
-/** Vehicle facts by the model code the ECU reports (local F197). */
+/** What the app should assume about a vehicle until the rider changes it. */
+data class Model(
+    val name: String,
+    /** False for scooters: a CVT has no gears or shift point. */
+    val gears: Boolean = true,
+    val tankL: Float = 11f, val lowFuelL: Float = 1.5f,
+    /** Where the tachometer turns red, and where its scale ends. */
+    val redRpm: Int = 9500, val maxRpm: Int = 12000,
+    val service: List<Maintenance.Item> = Maintenance.defaults,
+)
+
+/** Vehicles by the model code the ECU reports (local F197). Unknown ones get the R15M's setup. */
 object Models {
-    private const val AEROX_155 = "BLV8"
+    private val R15M = Model("Yamaha R15M")
 
-    fun name(code: String?): String? = when (code) {
-        null -> null
-        "BPD1" -> "Yamaha R15M"
-        AEROX_155 -> "Yamaha Aerox 155"
-        else -> "Yamaha"
+    /**
+     * Tank, reserve and service items from Yamaha's GDR155 owner's manual (BBP-F8199-EZ). Its chart says 1,000 km for oil
+     * in one market while the scooter's own OIL light comes on every 3,000 km; this follows the light.
+     * The red zone is our choice, a little above peak power (8,000 rpm): the manual gives none.
+     */
+    private val AEROX_155 = Model("Yamaha Aerox 155", gears = false, tankL = 5.5f, lowFuelL = 1.1f, redRpm = 8500, maxRpm = 10000,
+        service = listOf(
+            Maintenance.Item(101, "Engine oil", 3000, 180),
+            Maintenance.Item(102, "Final transmission oil", 6000, 0),
+            Maintenance.Item(103, "Air filter", 6000, 0),
+            Maintenance.Item(104, "Spark plug", 6000, 0),
+            Maintenance.Item(105, "V-belt check", 4000, 0),
+            Maintenance.Item(106, "V-belt replacement", 25_000, 0),
+            Maintenance.Item(107, "Coolant", 12_000, 0),
+            Maintenance.Item(108, "Brake fluid", 0, 730),
+        ))
+
+    fun of(code: String?): Model = when (code) {
+        "BPD1" -> R15M
+        "BLV8" -> AEROX_155
+        else -> R15M.copy(name = "Yamaha")
     }
-
-    /** False for scooters: a CVT has no gears to show. */
-    fun hasGears(code: String?) = code != AEROX_155
 }
