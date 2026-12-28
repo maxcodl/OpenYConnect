@@ -11,6 +11,8 @@ data class Model(
     val service: List<Maintenance.Item> = Maintenance.defaults,
     /** Whether [Usage.speeds] is known to hold for this ECU. */
     val speedBands: Boolean = false,
+    /** Coolant °C at which starts were seen to count in each FF65 range (from 0). */
+    val startTemps: Map<Int, Int> = emptyMap(),
 )
 
 /** Vehicles by the model code the ECU reports (local F197). Unknown ones get the R15M's setup. */
@@ -22,7 +24,8 @@ object Models {
      * in one market while the scooter's own OIL light comes on every 3,000 km; this follows the light.
      * The red zone is our choice, a little above peak power (8,000 rpm): the manual gives none.
      */
-    private val AEROX_155 = Model("Yamaha Aerox 155", gears = false, tankL = 5.5f, lowFuelL = 1.1f, redRpm = 8500, maxRpm = 10000, speedBands = true,
+    private val AEROX_155 = Model("Yamaha Aerox 155", gears = false, tankL = 5.5f, lowFuelL = 1.1f, redRpm = 8500, maxRpm = 10000,
+        speedBands = true, startTemps = mapOf(5 to 20, 6 to 30, 7 to 45, 8 to 85), // starts at 19, 30, 43 + 49 and 87 °C
         service = listOf(
             Maintenance.Item(101, "Engine oil", 3000, 180),
             Maintenance.Item(102, "Final transmission oil", 6000, 0),

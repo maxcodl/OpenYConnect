@@ -215,7 +215,32 @@ fun MapDialog(routes: List<List<GeoPoint>>, title: String, onClose: () -> Unit) 
     }
 }
 
-fun Trip.geo() = track.map { GeoPoint(it[1] / 1e5, it[2] / 1e5) }
+/** The ride's route, one line per stretch with GPS. */
+fun Trip.geo() = trackParts().map { part -> part.map { GeoPoint(it[1] / 1e5, it[2] / 1e5) } }
+
+/** Battery saver on most phones cuts GPS with the screen off, and an app can't get around it. */
+private fun saverCutsGps(c: Context) = c.getSystemService(PowerManager::class.java).locationPowerSaveMode in setOf(
+    PowerManager.LOCATION_MODE_GPS_DISABLED_WHEN_SCREEN_OFF, PowerManager.LOCATION_MODE_ALL_DISABLED_WHEN_SCREEN_OFF,
+    PowerManager.LOCATION_MODE_THROTTLE_REQUESTS_WHEN_SCREEN_OFF)
+
+@Composable
+fun GpsWarning(modifier: Modifier = Modifier) {
+    val ctx = LocalContext.current
+    val cut by polled(::saverCutsGps)
+    if (!cut) return
+    Panel(modifier, onClick = { runCatching { ctx.startActivity(Intent(AndroidSettings.ACTION_BATTERY_SAVER_SETTINGS)) } }) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Rounded.LocationOff, null, tint = LocalStyle.current.warn)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text("Routes will have gaps", style = MaterialTheme.typography.titleMedium)
+                Text("Power saving turns GPS off when the screen is off. Tap to switch it off before you ride.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Icon(Icons.Rounded.ChevronRight, null)
+        }
+    }
+}
 
 // ---------------------------------------------------------------- Parking
 

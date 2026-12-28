@@ -169,6 +169,7 @@ fun RideScreen(s: Settings, acts: Actions, onPair: () -> Unit) {
                 }
             }
         }
+        if (!edit && s.qr.isNotEmpty()) GpsWarning(Modifier.fillMaxWidth().padding(bottom = 12.dp))
         if (edit) Text("Move, resize, recolor or remove widgets. Changes save as you go.",
             Modifier.padding(bottom = 8.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
@@ -456,7 +457,7 @@ private fun AxisEnds(from: String, to: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun EngineStartsPanel(starts: List<Long>) {
+private fun EngineStartsPanel(starts: List<Long>, units: Units) {
     val pct = org.openyconnect.protocol.Usage.warmestPct(starts) ?: return
     val used = org.openyconnect.protocol.Usage.used(starts)
     UsagePanel(Icons.Rounded.Thermostat, "Engine warmth when you start", "$pct%",
@@ -464,11 +465,13 @@ private fun EngineStartsPanel(starts: List<Long>) {
         val total = starts.sum()
         // Blue to orange, cool to warm.
         val colors = used.indices.map { androidx.compose.ui.graphics.lerp(Color(0xFF4C8DFF), Color(0xFFFF7A3D), if (used.size > 1) it / (used.size - 1f) else 1f) }
-        ColumnChart(used, used.map { "%.0f%%".format(it * 100.0 / total) }, colors)
+        val temps = org.openyconnect.protocol.Usage.startLabels(starts, Bike.model.startTemps, units::temp)
+        ColumnChart(used, temps ?: used.map { "%.0f%%".format(it * 100.0 / total) }, colors)
         Spacer(Modifier.height(10.dp))
         AxisEnds("Cooler engine", "Warmer engine")
         Spacer(Modifier.height(8.dp))
-        Text("Top: number of starts. Bottom: share of all starts.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("Top: number of starts, only the first after switching the ignition on. Bottom: " +
+            if (temps != null) "rough engine temperature, ${units.tempLabel}." else "share of all starts.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -481,7 +484,7 @@ private fun SpeedPanel(speeds: org.openyconnect.protocol.Usage.Speeds, units: Un
         val colors = List(n) { androidx.compose.ui.graphics.lerp(Color(0xFF4C8DFF), Color(0xFFFF7A3D), it / (n - 1f)) }
         ColumnChart(speeds.bandS, usage.speedLabels(units::speed), colors, top = usage::shortTime)
         Spacer(Modifier.height(8.dp))
-        Text("Top: time spent. Bottom: ${units.speedLabel}. Counted by the ${vehicleWord().lowercase()} since new, updated when it connects. Standing still with the ignition on: ${usage.shortTime(speeds.stoppedS)}.",
+        Text("Top: time spent. Bottom: ${units.speedLabel}. Counted by the ${vehicleWord().lowercase()} since new, updated when it connects. Standing still after starting the engine: ${usage.shortTime(speeds.stoppedS)}.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
@@ -592,7 +595,7 @@ private val timeFmt = SimpleDateFormat("HH:mm", Locale.getDefault())
 private fun DayCard(rides: List<Trip>, u: Units, monthly: Boolean, onOpen: (Trip) -> Unit) {
     val km = rides.sumOf { it.distanceKm }
     val fuelL = rides.sumOf { it.fuelMl } / 1000
-    val routes = remember(rides) { rides.filter { it.track.size >= 2 }.map { it.geo() } }
+    val routes = remember(rides) { rides.flatMap { it.geo() } }
     var full by remember { mutableStateOf(false) }
     val title = (if (monthly) monthFmt else dateFmt).format(Date(rides.last().start))
     if (full) MapDialog(routes, "$title · %.1f %s".format(u.dist(km), u.distLabel)) { full = false }
@@ -658,9 +661,10 @@ private fun TripCard(trip: Trip, u: Units, onClick: () -> Unit) {
                 LineChart(trip.trace.map { it[0].toFloat() to it[1].toFloat() }, MaterialTheme.colorScheme.primary,
                     Modifier.width(120.dp).height(44.dp))
         }
-        if (trip.track.size >= 2) {
+        val geo = remember(trip) { trip.geo() }
+        if (geo.isNotEmpty()) {
             Spacer(Modifier.height(10.dp))
-            RouteSketch(listOf(trip.geo()), Modifier.fillMaxWidth().height(120.dp), onClick = onClick)
+            RouteSketch(geo, Modifier.fillMaxWidth().height(120.dp), onClick = onClick)
         }
         Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -697,10 +701,12 @@ private fun TripSheet(shown: Trip, u: Units, onClose: () -> Unit) {
             Stars(trip.rating, 28.dp) { Bike.rateTrip(ctx, trip, it) }
             var full by remember { mutableStateOf(false) }
             Spacer(Modifier.height(14.dp))
-            if (trip.track.size >= 2) {
-                val geo = remember(trip) { trip.geo() }
-                RouteSketch(listOf(geo), Modifier.fillMaxWidth().height(240.dp), onClick = { full = true })
-                if (full) MapDialog(listOf(geo), dayFmt.format(Date(trip.start))) { full = false }
+            val geo = remember(trip) { trip.geo() }
+            if (geo.isNotEmpty()) {
+                RouteSketch(geo, Modifier.fillMaxWidth().height(240.dp), onClick = { full = true })
+                if (full) MapDialog(geo, dayFmt.format(Date(trip.start))) { full = false }
+                if (trip.routeIncomplete) Text("Parts of the route are missing: GPS was off or had no signal.", Modifier.padding(top = 6.dp),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else Text("No GPS track for this ride (recorded before GPS logging, or without a location fix).",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(18.dp))
@@ -1008,7 +1014,7 @@ fun BikeScreen(s: Settings) {
             OdoMatch(s)
         }
         item {
-            e[0xFF65]?.let { d -> EngineStartsPanel((0 until 12).map { u(d, 32 + it * 2, 2) }) }
+            e[0xFF65]?.let { d -> EngineStartsPanel((0 until 12).map { u(d, 32 + it * 2, 2) }, units) }
         }
         if (Bike.model.speedBands) item {
             val d = e[0xFF67]

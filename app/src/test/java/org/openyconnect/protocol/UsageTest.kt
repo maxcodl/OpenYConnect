@@ -42,6 +42,17 @@ class UsageTest {
         assertEquals(listOf("1-12", "12-25", "25-37", "37-50", "50-62", "62+"), Usage.speedLabels { it / 1.609344 })
     }
 
+    @Test fun startRangesAreNamedByTemperature() {
+        val temps = mapOf(5 to 20, 6 to 30, 7 to 45, 8 to 85)
+        assertEquals(listOf("~20°", "~30°", "~45°", "~85°"), Usage.startLabels(listOf(0, 0, 0, 0, 0, 1, 2, 0, 3, 0, 0, 0), temps) { it })
+        assertEquals(listOf("~68°"), Usage.startLabels(listOf(0, 0, 0, 0, 0, 1), temps) { it * 9 / 5 + 32 })
+    }
+
+    @Test fun aRangeWithoutKnownTemperatureNamesNone() {
+        assertNull(Usage.startLabels(starts, mapOf(5 to 20, 6 to 30)) { it })
+        assertNull(Usage.startLabels(List(12) { 0L }, mapOf(5 to 20)) { it })
+    }
+
     @Test fun shortTimes() =
         assertEquals(listOf("25h", "2.2h", "25m", "1m", "0"), listOf<Long>(90000, 8000, 1500, 20, 0).map(Usage::shortTime))
 }

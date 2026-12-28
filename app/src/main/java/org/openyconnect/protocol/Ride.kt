@@ -57,6 +57,34 @@ data class Trip(
 ) {
     val kmPerL get() = if (fuelMl > 1) distanceKm / (fuelMl / 1000) else null
     val avgKmh get() = if (movingS > 0) distanceKm / (movingS / 3600) else 0.0
+
+    /** The track in pieces, cut where fixes are missing over a stretch that was ridden. Lone fixes are left out. */
+    fun trackParts(): List<List<IntArray>> {
+        val parts = ArrayList<MutableList<IntArray>>()
+        for (p in track) {
+            val last = parts.lastOrNull()?.last()
+            if (last == null || (p[0] - last[0] > GAP_S && metres(last, p) > GAP_M)) parts += mutableListOf(p) else parts.last() += p
+        }
+        return parts.filter { it.size >= 2 }
+    }
+
+    /** GPS missed a stretch: a cut in the line, or riding well before or after it. */
+    val routeIncomplete: Boolean get() {
+        val line = trackParts().singleOrNull() ?: return true
+        return trace.any { it[1] > 5 && (it[0] < line.first()[0] - EDGE_S || it[0] > line.last()[0] + EDGE_S) }
+    }
+
+    /** Good enough for a few km: 1e-5 degrees of latitude are 1.11 m. */
+    private fun metres(a: IntArray, b: IntArray) =
+        Math.hypot((b[1] - a[1]).toDouble(), (b[2] - a[2]) * Math.cos(Math.toRadians(a[1] / 1e5))) * 1.11
+
+    private companion object {
+        /** Fixes come every 2 s while moving; standing still sends none, but doesn't cover distance either. */
+        const val GAP_S = 10
+        const val GAP_M = 50
+        /** A first fix takes a while, so a short miss at either end is normal. */
+        const val EDGE_S = 30
+    }
 }
 
 /**

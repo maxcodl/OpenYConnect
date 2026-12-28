@@ -10,6 +10,13 @@ object Usage {
     /** Share of starts in the warmest range seen so far. */
     fun warmestPct(starts: List<Long>): Int? = pct(used(starts).lastOrNull() ?: 0, starts.sum())
 
+    /** Temperatures for the bars of [used]; [known] gives the °C per range. Null unless every bar has one. */
+    fun startLabels(starts: List<Long>, known: Map<Int, Int>, unit: (Int) -> Int): List<String>? {
+        val first = starts.indexOfFirst { it > 0 }
+        if (first < 0) return null
+        return (first..starts.indexOfLast { it > 0 }).map { "~${unit(known[it] ?: return null)}°" }
+    }
+
     val DISTANCE_LABELS = listOf("<2", "2-5", "5-10", "10-20", "20+")
 
     /** Rides per [DISTANCE_LABELS] group. The ECU's own ride map (FF62) isn't used: its axes aren't understood. */
@@ -28,8 +35,9 @@ object Usage {
 
     /**
      * FF67 starts with 7 u32 counters of seconds. Worked out on an Aerox 155: over a recorded ride the 20-40 and 40-60
-     * ones grew by the time spent there, and band middles x time come within about 1 % of the odometer. The bands above
-     * 60 follow the pattern but no recorded ride reached them yet. Null if never ridden.
+     * ones grew by the time spent there, and band middles x time come within about 1 % of the odometer. The first one
+     * only runs once the engine has been started. The 80 and 100 limits follow the pattern but no recorded ride reached
+     * them yet. Null if never ridden.
      */
     fun speeds(ff67: ByteArray): Speeds? {
         if (ff67.size < 28) return null
