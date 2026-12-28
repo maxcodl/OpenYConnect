@@ -9,6 +9,8 @@ data class Model(
     /** Where the tachometer turns red, and where its scale ends. */
     val redRpm: Int = 9500, val maxRpm: Int = 12000,
     val service: List<Maintenance.Item> = Maintenance.defaults,
+    /** Whether [Usage.speeds] is known to hold for this ECU. */
+    val speedBands: Boolean = false,
 )
 
 /** Vehicles by the model code the ECU reports (local F197). Unknown ones get the R15M's setup. */
@@ -20,7 +22,7 @@ object Models {
      * in one market while the scooter's own OIL light comes on every 3,000 km; this follows the light.
      * The red zone is our choice, a little above peak power (8,000 rpm): the manual gives none.
      */
-    private val AEROX_155 = Model("Yamaha Aerox 155", gears = false, tankL = 5.5f, lowFuelL = 1.1f, redRpm = 8500, maxRpm = 10000,
+    private val AEROX_155 = Model("Yamaha Aerox 155", gears = false, tankL = 5.5f, lowFuelL = 1.1f, redRpm = 8500, maxRpm = 10000, speedBands = true,
         service = listOf(
             Maintenance.Item(101, "Engine oil", 3000, 180),
             Maintenance.Item(102, "Final transmission oil", 6000, 0),

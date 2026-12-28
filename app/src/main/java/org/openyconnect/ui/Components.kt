@@ -483,25 +483,25 @@ fun Bars(values: List<Float>, labels: List<String>, color: Color, modifier: Modi
  * main point reads first. Bars grow in once (unless animations are off).
  */
 @Composable
-fun ColumnChart(values: List<Long>, labels: List<String>, colors: List<Color>, modifier: Modifier = Modifier) {
+fun ColumnChart(values: List<Long>, labels: List<String>, colors: List<Color>, modifier: Modifier = Modifier, top: (Long) -> String = { "%,d".format(it) }) {
     val c = MaterialTheme.colorScheme
     val animate = LocalStyle.current.animations
     val grow = remember { androidx.compose.animation.core.Animatable(if (animate) 0f else 1f) }
     LaunchedEffect(Unit) { grow.animateTo(1f, spring(dampingRatio = 0.85f, stiffness = 120f)) }
-    val top = (values.maxOrNull() ?: 0L).coerceAtLeast(1L)
-    Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    val most = (values.maxOrNull() ?: 0L).coerceAtLeast(1L)
+    Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(if (values.size > 5) 6.dp else 10.dp)) {
         values.forEachIndexed { i, v ->
-            val best = v == top
+            val best = v == most
             val col = colors[i]
             Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("%,d".format(v), style = MaterialTheme.typography.titleMedium, maxLines = 1,
+                Text(top(v), style = MaterialTheme.typography.titleMedium, maxLines = 1,
                     color = if (best) c.onSurface else c.onSurfaceVariant)
                 Spacer(Modifier.height(6.dp))
                 Canvas(Modifier.fillMaxWidth().height(130.dp)) {
                     val r = androidx.compose.ui.geometry.CornerRadius(12.dp.toPx())
                     drawRoundRect(c.onSurface.copy(alpha = 0.05f), cornerRadius = r)
                     if (v > 0) {
-                        val h = (size.height * v / top * grow.value).coerceIn(6.dp.toPx(), size.height)
+                        val h = (size.height * v / most * grow.value).coerceIn(6.dp.toPx(), size.height)
                         val a = if (best) 1f else 0.7f
                         drawRoundRect(Brush.verticalGradient(listOf(col.copy(alpha = a), col.copy(alpha = a * 0.45f)), startY = size.height - h, endY = size.height),
                             Offset(0f, size.height - h), Size(size.width, h), r)

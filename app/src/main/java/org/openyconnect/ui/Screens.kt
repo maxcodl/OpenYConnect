@@ -472,6 +472,20 @@ private fun EngineStartsPanel(starts: List<Long>) {
     }
 }
 
+@Composable
+private fun SpeedPanel(speeds: org.openyconnect.protocol.Usage.Speeds, units: Units) {
+    val usage = org.openyconnect.protocol.Usage
+    UsagePanel(Icons.Rounded.Speed, "How fast you ride", "${speeds.below40Pct}%",
+        "of your riding time is below %.0f %s.".format(units.speed(40.0), units.speedLabel)) {
+        val n = speeds.bandS.size
+        val colors = List(n) { androidx.compose.ui.graphics.lerp(Color(0xFF4C8DFF), Color(0xFFFF7A3D), it / (n - 1f)) }
+        ColumnChart(speeds.bandS, usage.speedLabels(units::speed), colors, top = usage::shortTime)
+        Spacer(Modifier.height(8.dp))
+        Text("Top: time spent. Bottom: ${units.speedLabel}. Counted by the ${vehicleWord().lowercase()} since new, updated when it connects. Standing still with the ignition on: ${usage.shortTime(speeds.stoppedS)}.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
 /** From the app's own rides, so in real distances. */
 @Composable
 private fun RideLengthPanel(units: Units) {
@@ -995,6 +1009,10 @@ fun BikeScreen(s: Settings) {
         }
         item {
             e[0xFF65]?.let { d -> EngineStartsPanel((0 until 12).map { u(d, 32 + it * 2, 2) }) }
+        }
+        if (Bike.model.speedBands) item {
+            val d = e[0xFF67]
+            remember(d) { d?.let(org.openyconnect.protocol.Usage::speeds) }?.let { SpeedPanel(it, units) }
         }
         item {
             RideLengthPanel(units)
