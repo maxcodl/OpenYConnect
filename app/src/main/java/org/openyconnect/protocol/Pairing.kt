@@ -12,6 +12,9 @@ object Pairing {
     private val ORDER = intArrayOf(7, 14, 20, 0, 12, 17, 6, 22, 2, 13, 10, 1, 16, 19, 8, 21, 23, 5, 15, 3, 9, 18, 4, 11)
     private val PLAIN = Regex("^[0-9A-F]{14}[0-9]{6}[0-9]{4}$")
 
+    /** Bluetooth names a unit with this ID may advertise; the prefix depends on the model. */
+    fun advertisedNames(ccuId: String) = listOf("YCCU_$ccuId", "YSCCU_$ccuId")
+
     /** Plain text = CCU-ID(14 hex) + passkey(6 digits) + 4 unused digits. Null if not a valid bike QR. */
     fun parseQr(qr: String): Credentials? {
         val s = qr.trim()

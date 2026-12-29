@@ -27,6 +27,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.foundation.layout.*
@@ -105,6 +106,10 @@ private enum class Tab(val label: String, val icon: ImageVector) {
     BIKE("Bike", Icons.Rounded.TwoWheeler), SETTINGS("Settings", Icons.Rounded.Settings),
 }
 
+/** The vehicle tab follows what is paired. */
+private val Tab.shownIcon get() = if (this == Tab.BIKE && !Bike.model.gears) Icons.Rounded.Moped else icon
+private val Tab.shownLabel get() = if (this == Tab.BIKE) vehicleWord() else label
+
 class MainActivity : ComponentActivity() {
     private val prefs by lazy { getSharedPreferences("bike", MODE_PRIVATE) }
     private val settings by lazy { Settings(prefs) }
@@ -113,8 +118,10 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Bike.load(this)
+        AutoBackup.run(this)
         setContent {
             val s = settings
+            LaunchedEffect(Bike.modelCode) { s.reload() } // first connect tells us the model
             LaunchedEffect(s.keepOn) {
                 if (s.keepOn) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -163,9 +170,12 @@ class MainActivity : ComponentActivity() {
             val content = rememberLayerBackdrop()
             val glass = rememberCombinedBackdrop(LocalBgBackdrop.current, content)
             Box(Modifier.fillMaxSize()) {
-                CompositionLocalProvider(LocalBottomInset provides (if (floating) 88.dp else 80.dp) + navInset) {
+                // Sideways, height is scarce: the tabs move to the left edge.
+                val side = landscape()
+                CompositionLocalProvider(LocalBottomInset provides if (side) navInset else (if (floating) 88.dp else 80.dp) + navInset) {
                     // Own graphics layer: a nav redraw must not re-record this (that looped at 120 fps).
-                    Box(Modifier.fillMaxSize().graphicsLayer().layerBackdrop(content).padding(top = pad.calculateTopPadding())) {
+                    Box(Modifier.fillMaxSize().graphicsLayer().layerBackdrop(content).padding(top = pad.calculateTopPadding())
+                        .then(if (side) Modifier.windowInsetsPadding(SideInsets).padding(start = 72.dp) else Modifier)) {
                         // Visited tabs stay composed, so switching back costs no recomposition; only the
                         // shown ones sit on screen; the rest are laid out off-screen (culled, untouchable) so MapViews and lists have done their first layout before the slide. The slide + fade is one Animatable read in
                         // graphicsLayer: draw-only, nothing recomposes while it runs.
@@ -263,7 +273,8 @@ class MainActivity : ComponentActivity() {
                 }
                 // The nav has its own material/tint (e.g. liquid glass bar over solid AMOLED panels).
                 CompositionLocalProvider(LocalStyle provides LocalNavStyle.current) {
-                    if (floating) FloatingNav(tab, glass, Modifier.align(Alignment.BottomCenter)) { tab = it }
+                    if (side) SideNav(tab, glass, Modifier.align(Alignment.CenterStart)) { tab = it }
+                    else if (floating) FloatingNav(tab, glass, Modifier.align(Alignment.BottomCenter)) { tab = it }
                     else DockedNav(tab, glass, Modifier.align(Alignment.BottomCenter)) { tab = it }
                 }
             }
@@ -301,12 +312,36 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Camera cutout and navigation buttons at the left and right edges. */
+    private val SideInsets @Composable get() = WindowInsets.displayCutout.union(WindowInsets.navigationBars).only(WindowInsetsSides.Horizontal)
+
+    /** The tabs as a column on the left, for landscape. */
+    @Composable
+    private fun SideNav(tab: Tab, glass: Backdrop, modifier: Modifier, onTab: (Tab) -> Unit) = OnPanel {
+        val s = LocalStyle.current
+        val c = MaterialTheme.colorScheme
+        Column(modifier.fillMaxHeight().windowInsetsPadding(SideInsets).systemBarsPadding().padding(start = 8.dp, top = 8.dp, bottom = 8.dp).width(60.dp)
+            .navMaterial(RoundedCornerShape(s.radius), glass, edges = true).padding(6.dp), verticalArrangement = Arrangement.SpaceEvenly) {
+            Tab.entries.forEach { t ->
+                val sel = t == tab
+                Column(Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(min = 48.dp).clip(RoundedCornerShape((s.radius - 6.dp).coerceAtLeast(0.dp)))
+                    .background(if (sel) c.primary.copy(alpha = 0.18f) else Color.Transparent)
+                    .selectable(sel, role = Role.Tab) { onTab(t) }.padding(vertical = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                    val color = if (sel) c.primary else c.onSurfaceVariant
+                    Icon(t.shownIcon, t.shownLabel, tint = color)
+                    if (s.navLabels != "none") Text(t.shownLabel, color = color, style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false)
+                }
+            }
+        }
+    }
+
     @Composable
     private fun DockedNav(tab: Tab, glass: Backdrop, modifier: Modifier, onTab: (Tab) -> Unit) {
         OnPanel { NavigationBar(modifier.navMaterial(RectangleShape, glass, edges = false), containerColor = Color.Transparent) {
             Tab.entries.forEach { t ->
                 val labels = LocalStyle.current.navLabels
-                NavigationBarItem(t == tab, { onTab(t) }, { Icon(t.icon, t.label) }, label = if (labels == "none") null else { { Text(t.label) } },
+                NavigationBarItem(t == tab, { onTab(t) }, { Icon(t.shownIcon, t.shownLabel) }, label = if (labels == "none") null else { { Text(t.shownLabel) } },
                     alwaysShowLabel = labels == "all",
                     colors = NavigationBarItemDefaults.colors(indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f),
                         selectedIconColor = MaterialTheme.colorScheme.primary, selectedTextColor = MaterialTheme.colorScheme.primary))
@@ -452,14 +487,14 @@ class MainActivity : ComponentActivity() {
                         .semantics(mergeDescendants = true) { role = Role.Tab; selected = sel; onClick { onTab(t); true } }
                     when (s.navLabels) {
                         "all" -> Column(item, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                            Icon(t.icon, t.label, tint = color)
-                            Text(t.label, color = color, style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false)
+                            Icon(t.shownIcon, t.shownLabel, tint = color)
+                            Text(t.shownLabel, color = color, style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false)
                         }
                         else -> Row(item.clipToBounds(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                            Icon(t.icon, t.label, tint = color)
+                            Icon(t.shownIcon, t.shownLabel, tint = color)
                             if (sel && s.navLabels == "selected") {
                                 Spacer(Modifier.width(8.dp))
-                                Text(t.label, color = color, style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false)
+                                Text(t.shownLabel, color = color, style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false)
                             }
                         }
                     }
@@ -512,13 +547,13 @@ class MainActivity : ComponentActivity() {
 
     // Auto-connect on launch unless the user pressed Stop last time.
     private val perms = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        if (prefs.contains("qr") && prefs.getBoolean("autoConnect", true) && !Bike.running) startLink(quiet = true)
+        if (Bike.running) BikeService.start(this) // already waiting (boot): lets it add GPS now that the app is visible
+        else if (prefs.contains("qr") && prefs.getBoolean("autoConnect", true)) startLink(quiet = true)
     }
 
     private fun startLink(quiet: Boolean = false) {
         // BikeLink scans (first pairing) and connects: both throw SecurityException without the permission.
-        if (listOf(Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_SCAN)
-                .any { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }) {
+        if (!BikeService.allowed(this)) {
             toast("Allow \"Nearby devices\" for OpenYConnect in app settings")
             // Once denied twice Android stops asking, so take a tapped Connect straight to the app's settings page.
             if (!quiet) startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
@@ -526,8 +561,7 @@ class MainActivity : ComponentActivity() {
             return
         }
         if (!prefs.contains("qr")) return toast("Scan the QR code first")
-        prefs.edit().putBoolean("autoConnect", true).apply()
-        BikeService.start(this)
+        BikeService.connectByRider(this)
         val bt = getSystemService(android.bluetooth.BluetoothManager::class.java).adapter
         if (bt?.isEnabled != true) enableBt.launch(Intent(android.bluetooth.BluetoothAdapter.ACTION_REQUEST_ENABLE))
         else if (!quiet) toast("Connecting. Switch the ignition on.")
@@ -539,8 +573,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun stopLink() {
-        prefs.edit().putBoolean("autoConnect", false).apply()
-        BikeService.stop(this)
+        BikeService.stopByRider(this)
         toast("Disconnected. Tap Connect to reconnect.")
     }
 
@@ -586,7 +619,7 @@ class MainActivity : ComponentActivity() {
         }, "Share log"))
     }
 
-    private fun fullLog() = Bike.live.entries.joinToString("\n") { "${it.key}: ${it.value}" } + "\n\n" + Bike.log
+    private fun fullLog() = Bike.decoded().filterKeys { it != "VIN" }.entries.joinToString("\n") { "${it.key}: ${it.value}" } + "\n\n" + Bike.log
 
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
 }

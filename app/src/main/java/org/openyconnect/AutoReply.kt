@@ -22,16 +22,16 @@ object AutoReply {
         val saved = number.isNotEmpty() && Notify.nameOf?.invoke(number).orEmpty().isNotEmpty()
         if (!saved) return log("Auto-reply skipped: caller is not a saved contact")
         val now = System.currentTimeMillis()
-        if (now - (sent[number] ?: 0L) < COOLDOWN_MS) return log("Auto-reply skipped: already replied to $name in the last 10 min")
+        if (now - (sent[number] ?: 0L) < COOLDOWN_MS) return log("Auto-reply skipped: already replied to this caller in the last 10 min")
         val msg = p.getString("autoReplyMsg", null)?.takeIf { it.isNotBlank() } ?: DEFAULT_MSG
-        if (voip && name.isNotEmpty() && NotifListener.reply(name, msg)) { sent[number] = now; return log("Auto-reply → $name via WhatsApp") }
+        if (voip && name.isNotEmpty() && NotifListener.reply(name, msg)) { sent[number] = now; return log("Auto-reply sent via WhatsApp") }
         if (ctx.checkSelfPermission(Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED)
             return log("Auto-reply skipped: allow the SMS permission")
         runCatching {
             val sms = ctx.getSystemService(SmsManager::class.java)
             sms.sendMultipartTextMessage(number, null, sms.divideMessage(msg), null, null)
             sent[number] = now
-            log("Auto-reply → $name by SMS")
+            log("Auto-reply sent by SMS")
         }.onFailure { log("Auto-reply failed: ${it.message}") }
     }
 }

@@ -11,6 +11,13 @@ class Local(val id: Int, val data: ByteArray) {
 
 class Frame(val type: Int, val locals: List<Local>, val counter: Int) {
     fun local(id: Int) = locals.firstOrNull { it.id == id }
+    /** What the message is for, as the R15M's type: other units (Aerox 155) send the same locals under other types. */
+    val role get() = when (type) {
+        0x55 -> 0x6B // engine data, odometer
+        0x56 -> 0x6C // fuel flow
+        0x5B -> 0x6A // VIN, ECU info
+        else -> type
+    }
     override fun toString() = "%02X #%d %s".format(type, counter, locals.joinToString(" "))
 }
 

@@ -19,11 +19,13 @@ Open-source Android companion app for Yamaha motorcycles with the Y-Connect Blue
 
 ## Features
 
-- **Live dashboard**: RPM, speed, gear, coolant and intake temperature, battery voltage, throttle, fuel flow, economy, engine load, ignition timing, odometer. Rearrangeable widgets.
-- **Trips**: recorded automatically while the engine runs, with distance, fuel used, economy, max speed/RPM and a GPS trace on a map.
+- **Live dashboard**: RPM, speed, gear, coolant and intake temperature, battery voltage, throttle, fuel flow, economy, engine load, ignition timing, odometer. Rearrangeable widgets, in portrait and landscape.
+- **Trips**: recorded automatically while the engine runs, with distance, fuel used, economy, max speed/RPM and a GPS trace on a map, coloured by speed.
+- **Health alerts**: a warning, once per ride, when the engine overheats, the battery isn't charging, or a fault or the engine warning lamp stays on.
 - **Fuel**: log fill-ups, estimated fuel left in the tank, low-fuel warning on the phone and the dash, monthly and yearly history.
 - **Maintenance**: engine oil, oil filter, chain, air filter, swingarm grease, coolant and brake fluid. Each item is due by km or days, whichever comes first. You get a progress bar for each item, a full-screen warning, and a phone and dash notification when an item becomes due soon or overdue. Items and intervals can be edited.
-- **On the dash**: caller names, messages, turn-by-turn navigation (Google Maps or OpenStreetMap), music, phone battery and signal, weather.
+- **On the dash**: caller names, messages, turn-by-turn navigation (Google Maps or OpenStreetMap), music, phone battery and signal, weather. What is shown depends on the model; the Aerox 155 dash takes much less (see [Supported Motorcycles](#supported-motorcycles)).
+- **Android Auto** (experimental): the live dashboard on the car screen. Not yet tested on a real head unit. Android Auto normally shows apps like this only when they are installed from a trusted source such as Google Play, so a sideloaded APK may not appear.
 - **Riding helpers**: auto-reply SMS when you reject a call with the handlebar button, saved parking spot, home screen navigation widget.
 - **Bike info**: VIN, ECU software, ECU hours and key-on count read from the bike.
 - **Backup and restore** to a JSON file.
@@ -42,7 +44,14 @@ The official Y-Connect app must not be connected to the bike at the same time.
 - Android 12 (API 31) or newer
 - A bike with a Yamaha Y-Connect unit (see [Supported Motorcycles](#supported-motorcycles))
 
-Permissions: Bluetooth (connect to the bike), location (trip traces, parking, navigation), notifications and notification access (forward calls, messages and maps to the dash), phone, contacts, call log and SMS (caller names, call control, auto-reply). Everything stays on the device.
+Permissions: Bluetooth (connect to the bike), location (trip traces, parking, navigation), notifications and notification access (forward calls, messages and maps to the dash), phone, contacts, call log and SMS (caller names, call control, auto-reply). There is no account and no server of ours. These features do contact outside services, and only while in use:
+
+- Weather (on by default while connected) sends your position, rounded to about 1 km, to Open-Meteo, and to OpenStreetMap's Nominatim for the place name if the phone can't find it.
+- Maps load tiles from OpenStreetMap, OpenFreeMap or, for satellite, Esri, which shows them the area you look at.
+- Search and routing without a Google key send your search text, position and destination to Photon, Nominatim and Valhalla (OpenStreetMap community servers).
+- With your own Google key, navigation goes through Google.
+
+The connection log leaves out names, numbers, message text and the VIN. Raw recordings (Settings, Diagnostics; off in release builds) contain the VIN.
 
 ## Supported Motorcycles
 
@@ -51,7 +60,8 @@ Permissions: Bluetooth (connect to the bike), location (trip traces, parking, na
 | Yamaha YZF-R15M | Y-Connect CCU (factory) | Verified | Development and test bike. |
 | Yamaha YZF-R15 V4 / R15S | Y-Connect CCU on Y-Connect variants | Expected | Same platform as the R15M. Not tested. |
 | Yamaha MT-15 V2 | Y-Connect CCU on Y-Connect variants | Expected | Not tested. |
-| Yamaha FZ-X / Aerox 155 / RayZR | Y-Connect CCU on Y-Connect variants | Untested | Dash and telemetry fields may differ. |
+| Yamaha Aerox 155 | Y08U-A00 | Partly tested | Live data and trip recording work; the dash shows the phone battery and app logo. Call and message icons not yet checked. This unit has no way to show caller names, message text, music, weather or navigation. |
+| Yamaha FZ-X / RayZR | Y-Connect CCU on Y-Connect variants | Untested | Dash and telemetry fields may differ. |
 
 Tested another Y-Connect bike? Open an issue with the model and what worked (no QR code, passkey or VIN).
 
@@ -94,6 +104,7 @@ app/src/main/java/org/openyconnect/
   protocol/           frame format, pairing, telemetry decoding, navigation, music,
                       notifications, weather, fuel log, maintenance (pure Kotlin, unit tested)
   BikeService.kt      foreground service: link, trip recording, warnings
+  car/                Android Auto dashboard
   ui/                 Jetpack Compose screens and components
 ```
 

@@ -84,4 +84,15 @@ class NotifyTest {
         Notify.callState(1)
         assertEquals(0, slot(1)); assertEquals(0, slot(3))
     }
+
+    @Test fun logHoldsNoNamesNumbersOrMessageText() {
+        val log = StringBuilder()
+        Notify.reset(); Notify.connected = true; Notify.onEvent = { log.append(it) }
+        try {
+            Notify.message("com.whatsapp", "WhatsApp", "Asha Rao", "meet at nine")
+            Notify.callState(1); Notify.caller("Asha Rao"); Notify.dialerCaller("+911234567890", "")
+        } finally { Notify.onEvent = null; Notify.connected = false }
+        assertEquals(emptyList<String>(), listOf("Asha", "meet", "12345").filter { it in log })
+        assertEquals(true, "WhatsApp" in log)
+    }
 }

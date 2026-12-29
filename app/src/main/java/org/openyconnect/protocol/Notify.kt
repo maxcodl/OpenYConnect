@@ -33,6 +33,10 @@ object Notify {
     /** Slot 4 (SNS) or 5 (e-mail) set alongside slot 3; SMS uses slot 3 only. */
     private fun extraSlot(pkg: String) = when (pkg) { in SMS_APPS -> null; GMAIL -> 4; else -> 3 }
 
+    /** Goes up with every message, for units that are told about each one ([Sccu1]). */
+    @Volatile var news = 0
+        private set
+
     private var lastMsg = ""
     private var lastMsgAt = 0L
 
@@ -42,12 +46,12 @@ object Notify {
         val key = "$pkg|$from|$body"
         if (key == lastMsg && now - lastMsgAt < 60_000) return
         lastMsg = key; lastMsgAt = now
-        slots[2] = 1
+        slots[2] = 1; news++
         extraSlot(pkg)?.let { slots[it] = 1 }
         title = when (pkg) { in SMS_APPS -> "SMS"; GMAIL -> "Gmail"; else -> appLabel }
         sender = from; text = body
         sendsLeft = 2; bumpSeq = true
-        onEvent?.invoke("Notify → bike: $title / $sender: ${body.take(40)}")
+        onEvent?.invoke("Notify → bike: $title message, ${body.length} characters")
     }
 
     @Synchronized fun messageRemoved(pkg: String) {
@@ -80,7 +84,7 @@ object Notify {
             callName = t
             if (callNumber.isEmpty()) callNumber = num
         }
-        if (callName + callNumber != before && prevCall == 1) onEvent?.invoke("Caller $callName / $callNumber ${now - ringAt} ms after ringing")
+        if (callName + callNumber != before && prevCall == 1) onEvent?.invoke("Caller ${if (callName.isEmpty()) "number" else "name"} ready ${now - ringAt} ms after ringing")
     }
 
     /**
@@ -103,7 +107,7 @@ object Notify {
             if (num.isEmpty()) return
             callName = t; callNumber = num
         }
-        if (callName + callNumber != before && prevCall == 1) onEvent?.invoke("Caller $callName / $callNumber ${System.currentTimeMillis() - ringAt} ms after ringing")
+        if (callName + callNumber != before && prevCall == 1) onEvent?.invoke("Caller ${if (callName.isEmpty()) "number" else "name"} ready ${System.currentTimeMillis() - ringAt} ms after ringing")
     }
 
     val inCall get() = prevCall != 0

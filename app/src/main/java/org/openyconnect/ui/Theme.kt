@@ -52,6 +52,7 @@ data class Style(
     val bgDim: Float = 0f,
     val wallVer: Int = 0,
     val gaugeStyle: String = "arc",
+    val tileDials: Boolean = true,
     val gaugeThickness: Float = 0.065f,
     val gaugeSweep: Float = 240f,
     val gaugeMax: Int = 12000,
@@ -237,7 +238,7 @@ fun OpenYTheme(s: Settings, content: @Composable () -> Unit) {
         glow = listOf(c(s.glowA, colors.primary), c(s.glowB, colors.tertiary), c(s.glowC, colors.primaryContainer)),
         grad = listOf(Color(s.gradA), Color(s.gradB), Color(s.gradC)), gradAngle = s.gradAngle,
         bgBlur = s.bgBlur.dp, bgDim = s.bgDim, wallVer = s.wallVer,
-        gaugeStyle = s.gaugeStyle, gaugeThickness = s.gaugeThickness, gaugeSweep = s.gaugeSweep, gaugeMax = s.gaugeMax,
+        gaugeStyle = s.gaugeStyle, tileDials = s.tileDials, gaugeThickness = s.gaugeThickness, gaugeSweep = s.gaugeSweep, gaugeMax = s.gaugeMax,
         gaugeTicks = s.gaugeTicks, gaugeNumbers = s.gaugeNumbers, animations = s.animations, light = light,
     )
     val d = LocalDensity.current

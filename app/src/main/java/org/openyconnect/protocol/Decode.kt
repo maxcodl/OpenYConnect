@@ -6,6 +6,8 @@ package org.openyconnect.protocol
  * Unknown locals return nothing; "(raw)" marks values whose unit the stock code doesn't state.
  */
 object Decode {
+    const val GEAR = "Gear (from RPM/speed)"
+
     // 1DC中の運転時間・走行距離分布: one count per driving cycle, binned by its time × distance.
     // FF62 = 30 u16 slots; stock labels slots 0,1,5,6,10,11 as regions 11,12,21,22,31,32 → 6 rows × 5 columns.
     private val FF62_REGIONS = IntArray(30) { (it / 5 + 1) * 10 + it % 5 + 1 }
@@ -57,7 +59,7 @@ object Decode {
             0x0001 -> if (d.size < 33) emptyList() else listOf(
                 "RPM" to "${u(0, 2)}",
                 "Speed" to "${b(2)} km/h",
-                "Gear (from RPM/speed)" to gear(u(0, 2).toInt(), b(2), b(8)),
+                GEAR to gear(u(0, 2).toInt(), b(2), b(8)),
                 "Coolant/engine temp" to "${b(14) - 30} °C",
                 "Intake air temp" to "${b(15) - 30} °C",
                 "Battery voltage" to "%.2f V".format(b(6) * 18.75 / 256),

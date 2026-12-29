@@ -92,7 +92,7 @@ object GNav {
                 when {
                     r == Navigator.RouteStatus.OK -> {
                         n.startGuidance(); guiding = true; destination = title; status = ""
-                        Notify.onEvent?.invoke("Navi: Google route to $title")
+                        Notify.onEvent?.invoke("Navi: Google route started")
                     }
                     r == Navigator.RouteStatus.NO_ROUTE_FOUND && mode == RoutingOptions.TravelMode.TWO_WHEELER ->
                         go(lat, lng, title, RoutingOptions.TravelMode.DRIVING)
@@ -128,7 +128,7 @@ object GNav {
         NaviState.step = Navi.Step(c.maneuver, i.distanceToCurrentStepMeters ?: 0, text, c.roundaboutTurnNumber ?: 0,
             i.distanceToFinalDestinationMeters ?: 0, i.timeToFinalDestinationSeconds ?: 0,
             next?.let { it.maneuver to (it.distanceFromPrevStepMeters ?: 0) })
-        if (prev?.instruction != text || prev.maneuver != c.maneuver) Notify.onEvent?.invoke("Navi ← Google: ${NaviState.step}")
+        if (prev?.instruction != text || prev.maneuver != c.maneuver) Notify.onEvent?.invoke("Navi ← Google: ${NaviState.step?.brief}")
     }
 }
 

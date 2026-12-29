@@ -310,11 +310,10 @@ fun StatusPill(status: String) {
         else -> s.warn
     }
     val c by animateColorAsState(target, label = "status")
-    // Breathing dot only while waiting: it says "working on it", not decoration.
+    // Blinking dot only while waiting: it says "working on it", not decoration.
     val waiting = status != "Connected" && status != "Not connected" && LocalTabShown.current
-    // Transition only exists while waiting; alpha is read in draw, so the pulse never recomposes.
-    val a = if (waiting) rememberInfiniteTransition(label = "pulse").animateFloat(
-        1f, 0.25f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "a") else rememberUpdatedState(1f)
+    // A plain blink, two redraws in 1.6 s: a smooth pulse redrew the screen up to 120 times a second for as long as it waited.
+    val a = produceState(1f, waiting) { value = 1f; while (waiting) { kotlinx.coroutines.delay(800); value = if (value == 1f) 0.3f else 1f } }
     Row(Modifier.clip(CircleShape).background(c.copy(alpha = 0.14f)).border(1.dp, c.copy(alpha = 0.4f), CircleShape)
         .padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(8.dp).drawBehind { drawCircle(c.copy(alpha = a.value)) })
@@ -347,7 +346,7 @@ private fun rpmAnim(rpm: Int, shiftRpm: Int): Pair<State<Float>, State<Float>> {
  * flashes at the shift point. [center] sits in the circle, [bottom] in the arc's opening.
  */
 @Composable
-fun TachGauge(rpm: Int, maxRpm: Int, shiftRpm: Int, modifier: Modifier = Modifier, bottom: @Composable () -> Unit = {}, center: @Composable () -> Unit) {
+fun TachGauge(rpm: Int, maxRpm: Int, shiftRpm: Int, modifier: Modifier = Modifier, numbers: Boolean = true, bottom: @Composable () -> Unit = {}, center: @Composable () -> Unit) {
     val s = LocalStyle.current
     val c = MaterialTheme.colorScheme
     val (animS, flashS) = rpmAnim(rpm, shiftRpm)
@@ -380,9 +379,13 @@ fun TachGauge(rpm: Int, maxRpm: Int, shiftRpm: Int, modifier: Modifier = Modifie
                 val span = sweep / 360f
                 val fw = frac(shiftRpm - 1500f) * span; val fs = frac(shiftRpm.toFloat()) * span
                 val brush = Brush.sweepGradient(
-                    0f to c.primary, (fw - 0.01f).coerceAtLeast(0f) to c.primary, fw to s.warn,
+                    0f to c.primary.copy(alpha = 0.45f), (fw * 0.6f).coerceAtLeast(0f) to c.primary, (fw - 0.01f).coerceAtLeast(0f) to c.primary, fw to s.warn,
                     (fs - 0.005f).coerceAtLeast(fw) to s.warn, fs to s.danger, 1f to s.danger, center = ctr)
                 rotate(start, ctr) {
+                    // Soft glow: two wider, fainter passes under the arc.
+                    for ((k, a) in listOf(2.1f to 0.10f, 1.5f to 0.16f))
+                        drawArc(brush, 0f, sweep * frac(anim), false, Offset(ctr.x - r, ctr.y - r), Size(r * 2, r * 2),
+                            alpha = a * flash, style = Stroke(stroke * k, cap = StrokeCap.Round))
                     drawArc(brush, 0f, sweep * frac(anim), false, Offset(ctr.x - r, ctr.y - r), Size(r * 2, r * 2),
                         alpha = flash, style = Stroke(stroke, cap = StrokeCap.Round))
                 }
@@ -395,7 +398,7 @@ fun TachGauge(rpm: Int, maxRpm: Int, shiftRpm: Int, modifier: Modifier = Modifie
                 val major = k % 2 == 0
                 val r1 = r - stroke * 0.85f; val r2 = r1 - if (major) stroke * 0.6f else stroke * 0.3f
                 if (s.gaugeTicks) drawLine(c.onSurfaceVariant.copy(alpha = if (major) 0.7f else 0.35f), pt(v, r1), pt(v, r2), strokeWidth = 1.5.dp.toPx())
-                if (major && s.gaugeNumbers) {
+                if (major && s.gaugeNumbers && numbers) {
                     val tr = measurer.measure("$k", labelStyle)
                     val p = pt(v, r2 - 11.dp.toPx())
                     drawText(tr, topLeft = Offset(p.x - tr.size.width / 2, p.y - tr.size.height / 2))
@@ -428,18 +431,18 @@ fun ShiftBar(rpm: Int, maxRpm: Int, shiftRpm: Int, modifier: Modifier = Modifier
     }
 }
 
-/** Line chart of one series over time; [fill] shades below the line. */
+/** Line chart of one series over time; [fill] shades below the line. The bottom is [yMin]. */
 @Composable
-fun LineChart(points: List<Pair<Float, Float>>, color: Color, modifier: Modifier = Modifier, fill: Boolean = true, yMax: Float? = null) {
+fun LineChart(points: List<Pair<Float, Float>>, color: Color, modifier: Modifier = Modifier, fill: Boolean = true, yMax: Float? = null, yMin: Float = 0f) {
     val grid = MaterialTheme.colorScheme.outlineVariant
     Canvas(modifier) {
         if (points.size < 2) return@Canvas
         val xMax = points.last().first.coerceAtLeast(1f)
-        val top = (yMax ?: points.maxOf { it.second }).coerceAtLeast(1f)
+        val top = (yMax ?: points.maxOf { it.second }).coerceAtLeast(yMin + 1f)
         for (i in 1..3) drawLine(grid, Offset(0f, size.height * i / 4), Offset(size.width, size.height * i / 4), 1f)
         val path = androidx.compose.ui.graphics.Path()
         points.forEachIndexed { i, (x, y) ->
-            val px = x / xMax * size.width; val py = size.height - y / top * size.height
+            val px = x / xMax * size.width; val py = size.height - (y - yMin).coerceAtLeast(0f) / (top - yMin) * size.height
             if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
         }
         if (fill) {
@@ -475,21 +478,37 @@ fun Bars(values: List<Float>, labels: List<String>, color: Color, modifier: Modi
     }
 }
 
-/** rows × cols grid of counts, cell intensity ∝ count. Used for the ECU driving-cycle histogram. */
+/**
+ * Columns on a faint full-height track: count on top, [labels] below. The tallest is solid, the rest softer, so the
+ * main point reads first. Bars grow in once (unless animations are off).
+ */
 @Composable
-fun Heatmap(counts: List<Long>, rows: Int, cols: Int, color: Color, modifier: Modifier = Modifier) {
-    val empty = MaterialTheme.colorScheme.surfaceContainerHighest
-    val top = (counts.maxOrNull() ?: 0L).coerceAtLeast(1L)
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        for (r in 0 until rows) Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            for (col in 0 until cols) {
-                val v = counts.getOrElse(r * cols + col) { 0L }
-                val f = if (v == 0L) 0f else 0.2f + 0.8f * (v.toFloat() / top)
-                Box(Modifier.weight(1f).height(30.dp).clip(RoundedCornerShape(6.dp)).background(if (v == 0L) empty else color.copy(alpha = f)),
-                    contentAlignment = Alignment.Center) {
-                    if (v > 0) Text("$v", style = MaterialTheme.typography.labelSmall,
-                        color = if (f > 0.55f) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface)
+fun ColumnChart(values: List<Long>, labels: List<String>, colors: List<Color>, modifier: Modifier = Modifier, top: (Long) -> String = { "%,d".format(it) }) {
+    val c = MaterialTheme.colorScheme
+    val animate = LocalStyle.current.animations
+    val grow = remember { androidx.compose.animation.core.Animatable(if (animate) 0f else 1f) }
+    LaunchedEffect(Unit) { grow.animateTo(1f, spring(dampingRatio = 0.85f, stiffness = 120f)) }
+    val most = (values.maxOrNull() ?: 0L).coerceAtLeast(1L)
+    Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(if (values.size > 5) 6.dp else 10.dp)) {
+        values.forEachIndexed { i, v ->
+            val best = v == most
+            val col = colors[i]
+            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(top(v), style = MaterialTheme.typography.titleMedium, maxLines = 1,
+                    color = if (best) c.onSurface else c.onSurfaceVariant)
+                Spacer(Modifier.height(6.dp))
+                Canvas(Modifier.fillMaxWidth().height(130.dp)) {
+                    val r = androidx.compose.ui.geometry.CornerRadius(12.dp.toPx())
+                    drawRoundRect(c.onSurface.copy(alpha = 0.05f), cornerRadius = r)
+                    if (v > 0) {
+                        val h = (size.height * v / most * grow.value).coerceIn(6.dp.toPx(), size.height)
+                        val a = if (best) 1f else 0.7f
+                        drawRoundRect(Brush.verticalGradient(listOf(col.copy(alpha = a), col.copy(alpha = a * 0.45f)), startY = size.height - h, endY = size.height),
+                            Offset(0f, size.height - h), Size(size.width, h), r)
+                    }
                 }
+                Spacer(Modifier.height(6.dp))
+                Text(labels[i], style = MaterialTheme.typography.labelMedium, color = c.onSurfaceVariant, maxLines = 1)
             }
         }
     }

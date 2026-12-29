@@ -87,7 +87,7 @@ class FrameTest {
         assertEquals(0.6, trip.distanceKm, 1e-9)
         assertEquals(18.0, trip.fuelMl, 1e-9)
         assertEquals(33.3, trip.kmPerL!!, 0.05)
-        assertEquals(13, trip.trace.size) // every 5 s
+        assertEquals(31, trip.trace.size) // every 2 s
         // A 10-minute gap (link drop) adds at most MAX_GAP_S.
         r.sample(t, 660_000)
         assertEquals(62.0, r.snapshot().engineS, 1e-9)
@@ -117,9 +117,9 @@ class FrameTest {
     @Test fun odometerCalibration() {
         val one = listOf(1000.0 to 1012.0)
         assertEquals(1062.0, OdoCal.shown(1050.0, one), 1e-9)                 // offset only
-        val two = one + (1100.0 to 1113.0)                                     // dash counted 101 km over 100 ECU km
+        val two = one + (1200.0 to 1214.0)                                     // dash counted 202 km over 200 ECU km
         assertEquals(1.01, OdoCal.rate(two)!!, 1e-9)
-        assertEquals(1113.0 + 50 * 1.01, OdoCal.shown(1150.0, two), 1e-9)
+        assertEquals(1214.0 + 50 * 1.01, OdoCal.shown(1250.0, two), 1e-9)
         assertNull(OdoCal.rate(one + (1005.0 to 1017.0)))                      // too close to trust a rate
         assertEquals(two, OdoCal.parse(OdoCal.encode(two)))
     }

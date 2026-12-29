@@ -72,6 +72,13 @@ class MaintenanceTest {
         assertEquals(Maintenance.defaults, Maintenance.load("", -1.0, 0, 3000, 6))
     }
 
+    @Test fun oldOilReminderIsCarriedToAScooterToo() {
+        val aerox = Models.of("BLV8").service
+        val items = Maintenance.load("", 5000.0, 1000, 3000, 6, aerox)
+        assertEquals(Maintenance.Item(101, "Engine oil", 3000, 182, 5000.0, 1000), items[0])
+        assertEquals(aerox.drop(1), items.drop(1)) // the final transmission oil is another job
+    }
+
     @Test fun roundTrips() {
         val items = Maintenance.defaults.take(2) + oil.copy(id = 9, name = "100% synthetic \"oil\"")
         assertEquals(items, Maintenance.parse(Maintenance.encode(items)))
