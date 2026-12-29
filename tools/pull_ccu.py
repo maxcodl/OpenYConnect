@@ -5,7 +5,8 @@ Usage: python3 tools/pull_ccu.py            pull over USB, then decode
        python3 tools/pull_ccu.py --decode   decode what was already pulled
 
 Writes ccu-data/raw.db (SQLite, packets as recorded; pulls add up, also after deleting on the phone),
-ccu-data/fields.csv (every field of every message) and ccu-data/engine.csv (known values). The data contains the VIN: keep it private.
+ccu-data/fields.csv (every field of every message) and ccu-data/engine.csv (known values). The phone's motion sensor goes
+to ccu-data/motion.db, packed as described in MotionBlock.kt and MotionLog.kt. The data contains the VIN: keep it private.
 """
 import contextlib, csv, io, os, pathlib, shutil, sqlite3, subprocess, sys, tarfile, tempfile
 
@@ -19,12 +20,12 @@ def adb():
 
 
 def pull():
-    r = subprocess.run([adb(), "exec-out", "run-as org.openyconnect sh -c 'cd databases && tar -cf - raw.db*'"], capture_output=True)
+    r = subprocess.run([adb(), "exec-out", "run-as org.openyconnect sh -c 'cd databases && tar -cf - raw.db* $(ls motion.db* 2>/dev/null)'"], capture_output=True)
     with tempfile.TemporaryDirectory() as d:
         try:
             with tarfile.open(fileobj=io.BytesIO(r.stdout)) as tar:
                 for m in tar:
-                    if m.isfile() and m.name in ("raw.db", "raw.db-wal"):  # the WAL holds the newest packets
+                    if m.isfile() and m.name in ("raw.db", "raw.db-wal", "motion.db", "motion.db-wal"):  # the WAL holds the newest packets
                         (pathlib.Path(d) / m.name).write_bytes(tar.extractfile(m).read())
         except tarfile.TarError:
             pass
@@ -32,12 +33,14 @@ def pull():
             sys.exit("Nothing pulled. Is the phone connected, the debug build installed and something recorded?\n"
                      + (r.stderr + r.stdout[:300]).decode(errors="replace"))
         merge(pathlib.Path(d) / "raw.db")
+        if (pathlib.Path(d) / "motion.db").exists():
+            merge(pathlib.Path(d) / "motion.db")
 
 
 def merge(new):
     """Adds the pulled sessions; one pulled before is replaced, since it may have grown."""
     OUT.mkdir(exist_ok=True)
-    with contextlib.closing(sqlite3.connect(OUT / "raw.db")) as db:
+    with contextlib.closing(sqlite3.connect(OUT / new.name)) as db:
         db.execute("CREATE TABLE IF NOT EXISTS sessions (id INTEGER PRIMARY KEY)")
         db.execute("CREATE TABLE IF NOT EXISTS packets (session INTEGER NOT NULL, ms INTEGER NOT NULL, data BLOB NOT NULL)")
         db.commit()
@@ -48,7 +51,7 @@ def merge(new):
             db.execute("DELETE FROM packets WHERE session IN (SELECT id FROM new.sessions)")
             db.execute("INSERT OR IGNORE INTO sessions SELECT id FROM new.sessions")
             n = db.execute("INSERT INTO packets SELECT session, ms, data FROM new.packets ORDER BY rowid").rowcount
-        print(f"pulled {n} packets from {db.execute('SELECT count(*) FROM new.sessions').fetchone()[0]} connections")
+        print(f"{new.name}: pulled {n} packets from {db.execute('SELECT count(*) FROM new.sessions').fetchone()[0]} connections")
 
 
 def frames(buf):

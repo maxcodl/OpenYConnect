@@ -30,11 +30,24 @@ class HealthWatchTest {
     @Test fun batteryNotChargingAlertsWithTheEngineRunning() {
         assertEquals(listOf(Health.NOT_CHARGING), HealthWatch().send(fine.copy(volts = 12.4), 0, 60))
         assertEquals(emptyList<Health>(), HealthWatch().send(fine.copy(volts = 12.4), 0, 20)) // just started
-        assertEquals(emptyList<Health>(), HealthWatch().send(fine.copy(rpm = 0, volts = 12.4), 0, 600)) // ignition only
+        assertEquals(emptyList<Health>(), HealthWatch().send(fine.copy(rpm = 0, volts = 12.4), 0, 240)) // ignition only
     }
 
     @Test fun aFaultAlertsAlsoWithTheEngineOff() =
         assertEquals(listOf(Health.FAULT), HealthWatch().send(fine.copy(rpm = 0, faults = 1), 0, 30))
+
+    @Test fun ignitionLeftOnAlertsAfterFiveMinutes() {
+        val w = HealthWatch(); val off = fine.copy(rpm = 0, kmh = 0)
+        assertEquals(emptyList<Health>(), w.send(off, 0, 299))
+        assertEquals(listOf(Health.LEFT_ON), w.send(off, 299, 900)) // once, not every five minutes
+    }
+
+    @Test fun ignitionLeftOnAlertsAgainAfterTheEngineRan() {
+        val w = HealthWatch(); val off = fine.copy(rpm = 0, kmh = 0)
+        w.send(off, 0, 400)
+        assertEquals(emptyList<Health>(), w.send(fine, 401, 60))
+        assertEquals(listOf(Health.LEFT_ON), w.send(off, 462, 400))
+    }
 
     @Test fun aPauseInTheDataStartsTheCountAgain() {
         val w = HealthWatch(); val low = fine.copy(volts = 12.4)

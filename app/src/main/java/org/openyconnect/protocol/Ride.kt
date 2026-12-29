@@ -48,7 +48,9 @@ data class Telemetry(
 }
 
 /**
- * One recorded ride. trace = [seconds from start, km/h, rpm, coolant] every [TripRecorder.TRACE_S] s;
+ * One recorded ride. trace = [seconds from start, km/h, rpm, coolant, throttle % x 10 as the ECU
+ * reports it, intake °C, volts x 10, engine load %, L/h x 100] every [TripRecorder.TRACE_S] s; rides from before 29 Dec 2026
+ * have the first four, every 5 s;
  * track = [seconds from start, lat × 1e5, lon × 1e5] GPS fixes; rating = rider's 0-5 stars.
  */
 data class Trip(
@@ -60,7 +62,18 @@ data class Trip(
     val trace: List<IntArray> = emptyList(),
     val track: List<IntArray> = emptyList(),
     val rating: Int = 0,
+    /** [seconds from start, [JoltWatch] kind, peak m/s² x 10, km/h before it], in order. */
+    val events: List<IntArray> = emptyList(),
 ) {
+    /** Where the ride was at second [s] (degrees), or null if GPS was off then. */
+    fun placeAt(s: Int): Pair<Double, Double>? {
+        val part = trackParts().firstOrNull { s in it.first()[0]..it.last()[0] } ?: return null
+        val b = part.indexOfFirst { it[0] >= s }
+        val q = part[b]; val p = part[maxOf(b - 1, 0)]
+        val f = if (q[0] == p[0]) 0.0 else (s - p[0]).toDouble() / (q[0] - p[0])
+        return (p[1] + (q[1] - p[1]) * f) / 1e5 to (p[2] + (q[2] - p[2]) * f) / 1e5
+    }
+
     val kmPerL get() = if (fuelMl > 1) distanceKm / (fuelMl / 1000) else null
     val avgKmh get() = if (movingS > 0) distanceKm / (movingS / 3600) else 0.0
 
@@ -104,12 +117,21 @@ data class Trip(
     private fun metres(a: IntArray, b: IntArray) =
         Math.hypot((b[1] - a[1]).toDouble(), (b[2] - a[2]) * Math.cos(Math.toRadians(a[1] / 1e5))) * 1.11
 
-    private companion object {
+    /** One reading over the ride: (seconds from start, value). Empty if this ride didn't record it.
+     *  The scooter sends 0 V at key-off, which is left out. */
+    fun series(col: Int): List<Pair<Float, Float>> {
+        val div = when (col) { THROTTLE, VOLTS -> 10f; FUEL -> 100f; else -> 1f }
+        return trace.filter { it.size > col && (col != VOLTS || it[col] > 0) }.map { it[0].toFloat() to it[col] / div }
+    }
+
+    companion object {
+        /** Columns of [trace]. */
+        const val SPEED = 1; const val RPM = 2; const val COOLANT = 3; const val THROTTLE = 4; const val INTAKE = 5; const val VOLTS = 6; const val LOAD = 7; const val FUEL = 8
         /** Fixes come every 2 s while moving; standing still sends none, but doesn't cover distance either. */
-        const val GAP_S = 10
-        const val GAP_M = 50
+        private const val GAP_S = 10
+        private const val GAP_M = 50
         /** A first fix takes a while, so a short miss at either end is normal. */
-        const val EDGE_S = 30
+        private const val EDGE_S = 30
     }
 }
 
@@ -118,7 +140,7 @@ data class Trip(
  * and from speed × time otherwise; fuel = ∫ 023E dt (matches the ECU's own F701 trip counter).
  */
 class TripRecorder(private val startMs: Long) {
-    companion object { const val TRACE_S = 5; const val MAX_GAP_S = 2.0 }
+    companion object { const val TRACE_S = 2; const val MAX_GAP_S = 2.0 }
 
     private var lastMs = startMs
     private var speedKm = 0.0
@@ -133,6 +155,7 @@ class TripRecorder(private val startMs: Long) {
     private var nextTrace = 0
     private val trace = ArrayList<IntArray>()
     private val track = ArrayList<IntArray>()
+    private val jolts = JoltWatch()
 
     /** GPS fix while riding (the service already filters to a few metres / seconds apart). */
     fun fix(lat: Double, lon: Double, nowMs: Long) {
@@ -150,14 +173,16 @@ class TripRecorder(private val startMs: Long) {
         maxKmh = maxOf(maxKmh, t.kmh); maxRpm = maxOf(maxRpm, t.rpm); maxCoolant = maxOf(maxCoolant, t.coolant ?: 0)
         t.odoKm?.let { if (odoStart == null) odoStart = it; odoLast = it }
         val s = ((nowMs - startMs) / 1000).toInt()
-        if (s >= nextTrace) { trace += intArrayOf(s, t.kmh, t.rpm, t.coolant ?: 0); nextTrace = s + TRACE_S }
+        jolts.check(t.kmh, nowMs, s)
+        if (s >= nextTrace) { trace += intArrayOf(s, t.kmh, t.rpm, t.coolant ?: 0, Math.round(t.throttlePct * 10).toInt(), t.intake ?: 0,
+            Math.round(t.volts * 10).toInt(), Math.round(t.loadPct).toInt(), Math.round(t.fuelLph * 100).toInt()); nextTrace = s + TRACE_S }
     }
 
     fun snapshot(nowMs: Long = lastMs, withTrace: Boolean = false): Trip {
         val odo = (odoLast ?: 0.0) - (odoStart ?: 0.0)
         return Trip(startMs, nowMs, if (odo > 0) odo else speedKm, fuelMl, engineS, movingS,
             maxKmh, maxRpm, maxCoolant, odoStart, if (withTrace) trace.toList() else emptyList(),
-            if (withTrace) track.toList() else emptyList())
+            if (withTrace) track.toList() else emptyList(), events = if (withTrace) jolts.events() else emptyList())
     }
 
     /** A key-on without riding is not a trip. */
@@ -171,7 +196,8 @@ class TripRecorder(private val startMs: Long) {
  * far enough apart also correct the rate, using the first and latest point.
  */
 object OdoCal {
-    const val MIN_SPAN_KM = 20.0
+    /** The dash shows whole km, so a shorter span gives a worse rate than none. */
+    const val MIN_SPAN_KM = 200.0
 
     fun parse(s: String): List<Pair<Double, Double>> = s.split(';').mapNotNull { p ->
         p.split(':').takeIf { it.size == 2 }?.let { (a, b) -> a.toDoubleOrNull()?.let { x -> b.toDoubleOrNull()?.let { x to it } } }

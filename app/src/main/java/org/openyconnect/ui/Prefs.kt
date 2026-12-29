@@ -280,7 +280,7 @@ object Widgets {
     /** id → (title, can be half width). */
     val catalog = linkedMapOf(
         "gauge" to ("Tachometer + speed" to false),
-        "coolant" to ("Coolant" to true), "intake" to ("Intake air" to true),
+        "coolant" to ("Coolant" to true), "intake" to ("Intake temp" to true),
         "battery" to ("Battery" to true), "throttle" to ("Throttle" to true),
         "fuel" to ("Fuel flow" to true), "economy" to ("Economy now" to true),
         "load" to ("Engine load" to true), "ignition" to ("Ignition timing" to true),

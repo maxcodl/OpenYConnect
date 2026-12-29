@@ -25,6 +25,13 @@ class TrackTest {
         assertEquals(true, trip(at(0, 0), at(2, 20), at(180, 900), at(182, 920)).routeIncomplete)
     }
 
+    @Test fun aMomentOfTheRideHasAPlace() {
+        val t = trip(at(0, 0), at(4, 40, 80), at(180, 900), at(182, 920))
+        assertEquals(20e-5, t.placeAt(2)!!.first, 1e-9); assertEquals(40e-5, t.placeAt(2)!!.second, 1e-9)
+        assertEquals(null, t.placeAt(90)) // GPS was off
+        assertEquals(null, t.placeAt(500)); assertEquals(null, trip().placeAt(0))
+    }
+
     @Test fun loneFixesDrawNothing() {
         assertEquals(emptyList<Int>(), sizes(trip(at(0, 0), at(200, 900))))
         assertEquals(emptyList<Int>(), sizes(trip()))

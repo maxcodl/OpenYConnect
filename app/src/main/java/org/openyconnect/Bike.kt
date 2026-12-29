@@ -173,7 +173,7 @@ object TripStore {
         Trip(o.getLong("start"), o.getLong("end"), o.getDouble("km"), o.getDouble("fuelMl"),
             o.getDouble("engineS"), o.getDouble("movingS"), o.getInt("maxKmh"), o.getInt("maxRpm"),
             o.getInt("maxCoolant"), if (o.has("odoStart")) o.getDouble("odoStart") else null,
-            rows("trace"), rows("track"), o.optInt("rating"))
+            rows("trace"), rows("track"), o.optInt("rating"), rows("events"))
     }
 
     fun toJson(trips: List<Trip>) = JSONArray().apply {
@@ -182,7 +182,7 @@ object TripStore {
             put("engineS", t.engineS); put("movingS", t.movingS); put("maxKmh", t.maxKmh); put("maxRpm", t.maxRpm)
             put("maxCoolant", t.maxCoolant); t.odoStart?.let { put("odoStart", it) }
             fun rows(r: List<IntArray>) = JSONArray().apply { r.forEach { p -> put(JSONArray().apply { p.forEach { put(it) } }) } }
-            put("trace", rows(t.trace)); put("track", rows(t.track)); if (t.rating > 0) put("rating", t.rating)
+            put("trace", rows(t.trace)); put("track", rows(t.track)); if (t.rating > 0) put("rating", t.rating); if (t.events.isNotEmpty()) put("events", rows(t.events))
         })
     }
 

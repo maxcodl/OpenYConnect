@@ -431,18 +431,18 @@ fun ShiftBar(rpm: Int, maxRpm: Int, shiftRpm: Int, modifier: Modifier = Modifier
     }
 }
 
-/** Line chart of one series over time; [fill] shades below the line. */
+/** Line chart of one series over time; [fill] shades below the line. The bottom is [yMin]. */
 @Composable
-fun LineChart(points: List<Pair<Float, Float>>, color: Color, modifier: Modifier = Modifier, fill: Boolean = true, yMax: Float? = null) {
+fun LineChart(points: List<Pair<Float, Float>>, color: Color, modifier: Modifier = Modifier, fill: Boolean = true, yMax: Float? = null, yMin: Float = 0f) {
     val grid = MaterialTheme.colorScheme.outlineVariant
     Canvas(modifier) {
         if (points.size < 2) return@Canvas
         val xMax = points.last().first.coerceAtLeast(1f)
-        val top = (yMax ?: points.maxOf { it.second }).coerceAtLeast(1f)
+        val top = (yMax ?: points.maxOf { it.second }).coerceAtLeast(yMin + 1f)
         for (i in 1..3) drawLine(grid, Offset(0f, size.height * i / 4), Offset(size.width, size.height * i / 4), 1f)
         val path = androidx.compose.ui.graphics.Path()
         points.forEachIndexed { i, (x, y) ->
-            val px = x / xMax * size.width; val py = size.height - y / top * size.height
+            val px = x / xMax * size.width; val py = size.height - (y - yMin).coerceAtLeast(0f) / (top - yMin) * size.height
             if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
         }
         if (fill) {

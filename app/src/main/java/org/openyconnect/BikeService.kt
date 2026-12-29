@@ -52,6 +52,7 @@ class BikeService : Service(), BikeLink.Listener {
     private val gapTimer = Runnable { if (gap.isOpen) finishRide() }
     private var lowFuelWarned = false // once per ride
     private var health = HealthWatch()
+    private var motion: MotionLog? = null
     private var paused = false
     private val reconnect = Runnable { if (!paused) connect() }
     private var fix: Location? = null
@@ -262,6 +263,7 @@ class BikeService : Service(), BikeLink.Listener {
     /** Link lost: parks the bike and resets live values, but leaves the ride open. */
     private fun endLink() {
         logDisk.execute { runCatching { RawLog.of(this).close() } }
+        motion?.stop { logDisk.execute { runCatching { MotionLog.store(this).close() } } }; motion = null
         stopPhone()
         // Key-off = parked. A fix older than 5 min (lost GPS indoors) would point somewhere else.
         if (authorized) {
@@ -338,6 +340,7 @@ class BikeService : Service(), BikeLink.Listener {
         val (title, msg) = when (h) {
             Health.HOT -> "Engine too hot" to "Coolant at ${tele.coolant} °C. Stop when it's safe and let it cool down. Don't open the radiator cap while it's hot."
             Health.NOT_CHARGING -> "Battery not charging" to "Only %.1f V with the engine running. It may not start again: have the charging system checked.".format(tele.volts)
+            Health.LEFT_ON -> "Ignition still on" to "The engine has been off for 5 minutes. Switch the ignition off to save the battery (%.1f V now).".format(tele.volts)
             Health.FAULT -> "Engine fault reported" to (if (tele.faults > 0) "Code ${tele.faultCode}. " else "The engine warning lamp is on. ") + "Have it checked at a workshop."
         }
         onLog("⚠ $title: $msg")
@@ -442,6 +445,9 @@ class BikeService : Service(), BikeLink.Listener {
                 }
                 val r = recorder ?: TripRecorder(now).also { recorder = it }
                 r.sample(tele, now)
+                if (tele.engineOn && motion == null && RawLog.enabled(this)) motion = MotionLog(this) { ms, block ->
+                    if (RawLog.enabled(this)) logDisk.execute { runCatching { MotionLog.store(this).add(ms, block) } }
+                }
                 health.check(tele, now).forEach(::alert)
                 if (now - currentPublished >= 1000) { currentPublished = now; Bike.current = r.snapshot(now) }
                 if (now - lastCheckpoint > 30_000 && r.worthKeeping) {

@@ -37,6 +37,35 @@ class RideDbTest {
         want.track.zip(old.track).forEach { (a, b) -> assertArrayEquals(a, b) }
     }
 
+    private val braked = trip(1_000).copy(events = listOf(intArrayOf(12, 1, 31, 45), intArrayOf(40, 2, 27, 10)))
+    private fun List<IntArray>.plain() = map { it.toList() }
+
+    @Test fun eventsComeBackFromTheDatabaseAndFromABackup() {
+        TripStore.put(ctx, braked); TripStore.checkpoint(ctx, braked)
+        RideDb.close()
+        assertEquals(braked.events.plain(), TripStore.load(ctx).single().events.plain())
+        assertEquals(braked.events.plain(), TripStore.takeCheckpoint(ctx)!!.events.plain())
+        assertEquals(braked.events.plain(), TripStore.fromJson(TripStore.toJson(listOf(braked))).single().events.plain())
+    }
+
+    @Test fun ridesFromTheVersionWithoutEventsAreKept() {
+        val cols = """start INTEGER PRIMARY KEY, "end" INTEGER NOT NULL, km REAL NOT NULL, fuel_ml REAL NOT NULL, engine_s REAL NOT NULL,
+            moving_s REAL NOT NULL, max_kmh INTEGER NOT NULL, max_rpm INTEGER NOT NULL, max_coolant INTEGER NOT NULL, odo_start REAL,
+            rating INTEGER NOT NULL, trace BLOB NOT NULL, track BLOB NOT NULL"""
+        val f = ctx.getDatabasePath("rides.db"); f.parentFile!!.mkdirs()
+        android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(f, null).use { db ->
+            db.execSQL("CREATE TABLE rides ($cols)"); db.execSQL("CREATE TABLE open_ride ($cols)")
+            db.execSQL("CREATE TABLE burned (start INTEGER PRIMARY KEY, fuel_ml REAL NOT NULL)")
+            for (t in listOf("rides", "open_ride")) db.execSQL("INSERT INTO $t VALUES (7000, 8000, 2.5, 80, 60, 50, 45, 6000, 85, 100.5, 3, x'0000', x'0000')")
+            db.version = 3
+        }
+        val old = TripStore.load(ctx).single()
+        assertEquals(7000L, old.start); assertEquals(2.5, old.distanceKm, 1e-9); assertEquals(3, old.rating); assertEquals(0, old.events.size)
+        assertEquals(7000L, TripStore.takeCheckpoint(ctx)!!.start)
+        TripStore.put(ctx, braked)
+        assertEquals(2, TripStore.load(ctx).size)
+    }
+
     @Test fun savingAgainUpdatesTheSameRide() {
         TripStore.put(ctx, trip(1_000)); TripStore.put(ctx, trip(1_000).copy(rating = 5))
         assertEquals(listOf(5), TripStore.load(ctx).map { it.rating })

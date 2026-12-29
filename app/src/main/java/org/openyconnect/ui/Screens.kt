@@ -348,9 +348,9 @@ private fun RideWidget(w: WidgetCfg, s: Settings, a: Actions, u: Units, gear: St
             DialMetric(Icons.Rounded.Thermostat, "Coolant", live("${u.temp(c)}"), u.tempLabel, pos(t.coolant?.toDouble()), modifier,
                 accent = when { c >= 110 -> style.danger; c >= 104 -> style.warn; else -> null })
         }
-        "intake" -> DialMetric(Icons.Rounded.Air, "Intake air", live("${u.temp(t.intake ?: 0)}"), u.tempLabel, pos(t.intake?.toDouble()), modifier)
+        "intake" -> DialMetric(Icons.Rounded.Air, "Intake temp", live("${u.temp(t.intake ?: 0)}"), u.tempLabel, pos(t.intake?.toDouble()), modifier)
         "battery" -> DialMetric(Icons.Rounded.BatteryChargingFull, "Battery", live("%.1f".format(t.volts)), "V", pos(t.volts), modifier)
-        "throttle" -> DialMetric(Icons.Rounded.Speed, "Throttle", live("%.0f".format(t.throttlePct)), "%", pos(t.throttlePct), modifier)
+        "throttle" -> DialMetric(Icons.Rounded.Speed, "Throttle", live("%.0f".format(Bike.model.throttle(t.throttlePct))), "%", pos(Bike.model.throttle(t.throttlePct)), modifier)
         "fuel" -> DialMetric(Icons.Rounded.LocalGasStation, "Fuel flow", live("%.2f".format(if (t.engineOn) t.fuelLph else 0.0)), "L/h", pos(if (t.engineOn) t.fuelLph else 0.0), modifier)
         "economy" -> DialMetric(Icons.Rounded.Eco, "Economy now", t.kmPerL?.let { "%.0f".format(u.econ(it)) } ?: "--", u.econLabel, pos(t.kmPerL), modifier)
         // ECU reports 100 % load with the engine off.
@@ -647,7 +647,7 @@ private val dateFmt = SimpleDateFormat("EEE d MMM", Locale.getDefault())
 private val monthFmt = SimpleDateFormat("MMMM yyyy", Locale.getDefault())
 private val timeFmt = SimpleDateFormat("HH:mm", Locale.getDefault())
 
-/** A day's rides (newest first): totals, every route on one map, and a row per ride that opens it. */
+/** A day's rides (newest first): totals, then a row and a map per ride. A month shows all its routes on one map. */
 @Composable
 private fun DayCard(rides: List<Trip>, u: Units, monthly: Boolean, onOpen: (Trip) -> Unit) {
     val km = rides.sumOf { it.distanceKm }
@@ -668,7 +668,7 @@ private fun DayCard(rides: List<Trip>, u: Units, monthly: Boolean, onOpen: (Trip
             }
             Label(if (rides.size == 1) "1 ride" else "${rides.size} rides")
         }
-        if (routes.isNotEmpty()) {
+        if (monthly && routes.isNotEmpty()) {
             Spacer(Modifier.height(10.dp))
             RouteSketch(routes, Modifier.fillMaxWidth().height(150.dp), onClick = { full = true })
         }
@@ -698,8 +698,21 @@ private fun DayCard(rides: List<Trip>, u: Units, monthly: Boolean, onOpen: (Trip
                 if (t.rating > 0) Stars(t.rating, 10.dp)
                 Icon(Icons.Rounded.ChevronRight, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+            RideMap(t, u)
         }
     }
+}
+
+/** One ride's own route; a tap opens it full screen. */
+@Composable
+private fun RideMap(t: Trip, u: Units) {
+    val geo = remember(t) { t.geo() }
+    var full by remember { mutableStateOf(false) }
+    if (geo.isEmpty()) return Text("No GPS route for this ride", Modifier.padding(bottom = 10.dp),
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    RouteSketch(geo, Modifier.fillMaxWidth().height(130.dp), onClick = { full = true })
+    Spacer(Modifier.height(10.dp))
+    if (full) MapDialog(geo, "${dayFmt.format(Date(t.start))} · %.1f %s".format(u.dist(t.distanceKm), u.distLabel), u) { full = false }
 }
 
 @Composable
@@ -766,6 +779,7 @@ private fun TripSheet(shown: Trip, u: Units, onClose: () -> Unit) {
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else Text("No GPS track for this ride (recorded before GPS logging, or without a location fix).",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (trip.events.isNotEmpty()) EventLegend(trip.events.map { it[1] }, Modifier.padding(top = 10.dp))
             Spacer(Modifier.height(18.dp))
             Row {
                 Stat("Distance", "%.2f".format(u.dist(trip.distanceKm)), u.distLabel, Modifier.weight(1f))
@@ -786,11 +800,24 @@ private fun TripSheet(shown: Trip, u: Units, onClose: () -> Unit) {
             }
             if (trip.trace.size > 2) {
                 val c = MaterialTheme.colorScheme; val st = LocalStyle.current
-                listOf(Triple("Speed, ${u.speedLabel}", 1, c.primary), Triple("Engine speed, rpm", 2, st.warn), Triple("Coolant, ${u.tempLabel}", 3, st.danger)).forEach { (name, i, col) ->
-                    Spacer(Modifier.height(20.dp)); Label(name); Spacer(Modifier.height(8.dp))
-                    val pts = trip.trace.map { p -> p[0].toFloat() to when (i) { 1 -> u.speed(p[1].toDouble()).toFloat(); 3 -> u.temp(p[3]).toFloat(); else -> p[i].toFloat() } }
-                    LineChart(pts, col, Modifier.fillMaxWidth().height(120.dp))
+                // Name, unit, column, colour, decimals, bottom of the chart, conversion.
+                @Composable fun chart(name: String, unit: String, col: Int, color: Color, digits: Int = 0, yMin: Float = 0f, conv: (Float) -> Float = { it }) {
+                    val pts = remember(trip, u) { trip.series(col).map { (x, y) -> x to conv(y) } }
+                    if (pts.size < 3) return
+                    Spacer(Modifier.height(20.dp))
+                    Row { Label(name + ", " + unit, Modifier.weight(1f)); Text("%.${digits}f to %.${digits}f".format(pts.minOf { it.second }, pts.maxOf { it.second }),
+                        style = MaterialTheme.typography.labelMedium, color = c.onSurfaceVariant) }
+                    Spacer(Modifier.height(8.dp))
+                    LineChart(pts, color, Modifier.fillMaxWidth().height(120.dp), yMin = yMin)
                 }
+                chart("Speed", u.speedLabel, Trip.SPEED, c.primary) { u.speed(it.toDouble()).toFloat() }
+                chart("Throttle", "%", Trip.THROTTLE, SPEED_COLORS[2]) { Bike.model.throttle(it.toDouble()).toFloat() }
+                chart("Engine speed", "rpm", Trip.RPM, st.warn)
+                chart("Engine load", "%", Trip.LOAD, c.primary)
+                chart("Fuel flow", "L/h", Trip.FUEL, SPEED_COLORS[2], digits = 1)
+                chart("Coolant", u.tempLabel, Trip.COOLANT, st.danger) { u.temp(it.toInt()).toFloat() }
+                chart("Intake temp", u.tempLabel, Trip.INTAKE, st.warn) { u.temp(it.toInt()).toFloat() }
+                chart("Battery", "V", Trip.VOLTS, c.primary, digits = 1, yMin = 10f)
             }
             Spacer(Modifier.height(20.dp))
             OutlinedButton(onClick = { confirm = true }, Modifier.fillMaxWidth()) {
@@ -1105,7 +1132,7 @@ private fun OdoMatch(s: Settings) {
             pts.isEmpty() -> "The dash keeps its own odometer and counts at a slightly different rate than the ECU. Enter what your dash shows to match it."
             rate != null -> "In sync. The dash counts %.2f%% %s than the ECU, and the app corrects for it.".format(kotlin.math.abs(rate - 1) * 100, if (rate > 1) "more" else "less")
             pts.size >= 2 -> "Matched. Enter the dash reading again after %.0f km more riding to correct the drift.".format(OdoCal.MIN_SPAN_KM - (ecu - pts.first().first))
-            else -> "Matched by offset. After 20+ km, enter the dash reading again and the app will correct the drift for good."
+            else -> "Matched by offset. After %.0f km or more, enter the dash reading again and the app will correct the drift.".format(OdoCal.MIN_SPAN_KM)
         }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(8.dp))
         Text("ECU %,.1f km, shown %,.1f km".format(ecu, shown), style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace))
@@ -1278,7 +1305,8 @@ fun SettingsScreen(s: Settings, a: Actions) {
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text("Apps that reach the dash", style = MaterialTheme.typography.titleSmall)
-                        Text(if (s.appCount == 0) "None selected" else "${s.appCount} selected" + if (!a.notifAccess()) ", access not granted" else "",
+                        Text(if (s.appCount == 0) "None selected" else "${s.appCount} selected" + (if (!a.notifAccess()) ", access not granted" else "") +
+                            if (Bike.model.dashText) "" else ". This dash shows an icon only, no names or text.",
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Icon(Icons.Rounded.ChevronRight, null)
@@ -1302,13 +1330,14 @@ fun SettingsScreen(s: Settings, a: Actions) {
         }
         item {
             Panel(Modifier.fillMaxWidth().padding(top = gap)) {
-                ToggleRow(Icons.Rounded.Navigation, "Navigation from Google Maps", "Shows the next turn and distance on the dash while Maps is guiding",
+                val dashText = Bike.model.dashText
+                if (dashText) ToggleRow(Icons.Rounded.Navigation, "Navigation from Google Maps", "Shows the next turn and distance on the dash while Maps is guiding",
                     s.naviMaps) { s.naviMaps = it }
                 ToggleRow(Icons.Rounded.DarkMode, "Driving mode", "Maps show only roads, route and names on pure black, saves battery",
                     s.navAmoled) { s.navAmoled = it }
-                ToggleRow(Icons.Rounded.WbSunny, "Weather on the dash", "Temperature, rain chance and wind for where you are, from Open-Meteo (position rounded to ~1 km)",
+                ToggleRow(Icons.Rounded.WbSunny, if (dashText) "Weather on the dash" else "Weather", (if (dashText) "" else "For the Weather widget. ") + "Temperature, rain chance and wind for where you are, from Open-Meteo (position rounded to ~1 km)",
                     s.weather) { s.weather = it; if (!it) org.openyconnect.protocol.Weather.now = null }
-                ToggleRow(Icons.Rounded.Sms, "Reply when I cut a call", "Cutting a call from the bike texts \"${org.openyconnect.AutoReply.DEFAULT_MSG}\" to that caller, saved contacts only (needs SMS permission)",
+                if (dashText) ToggleRow(Icons.Rounded.Sms, "Reply when I cut a call", "Cutting a call from the bike texts \"${org.openyconnect.AutoReply.DEFAULT_MSG}\" to that caller, saved contacts only (needs SMS permission)",
                     s.autoReply) { s.autoReply = it }
             }
         }
@@ -1384,14 +1413,15 @@ fun ToggleRow(icon: ImageVector, title: String, sub: String, on: Boolean, set: (
 private fun RawLogPanel() {
     val ctx = LocalContext.current
     val raw = remember { org.openyconnect.RawLog.of(ctx) }
+    val motion = remember { org.openyconnect.MotionLog.store(ctx) }
     var on by remember { mutableStateOf(org.openyconnect.RawLog.enabled(ctx)) }
     var confirm by remember { mutableStateOf(false) }
     // Refreshed every 2 s while the screen is open, so a tester sees it growing.
     var info by remember { mutableStateOf(0 to 0L) }
     val shown = LocalTabShown.current
-    LaunchedEffect(shown) { while (shown) { info = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { raw.count() to raw.size() }; delay(2000) } }
+    LaunchedEffect(shown) { while (shown) { info = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { raw.count() to raw.size() + motion.size() }; delay(2000) } }
     Panel(Modifier.fillMaxWidth()) {
-        ToggleRow(Icons.Rounded.Storage, "Record raw bike data", "Every packet the bike sends, for testing. Includes your VIN. About 10 MB per hour.", on) {
+        ToggleRow(Icons.Rounded.Storage, "Record raw bike data", "Every packet the bike sends and the phone's motion sensor while the engine runs, for testing. Includes your VIN. About 20 MB per hour.", on) {
             on = it; org.openyconnect.RawLog.enable(ctx, it)
         }
         Spacer(Modifier.height(8.dp))
@@ -1402,7 +1432,7 @@ private fun RawLogPanel() {
     }
     if (confirm) AlertDialog(onDismissRequest = { confirm = false }, title = { Text("Delete raw recordings?") },
         text = { Text("Rides and settings stay. This can't be undone.") },
-        confirmButton = { TextButton({ raw.clear(); info = 0 to 0L; confirm = false }) { Text("Delete") } },
+        confirmButton = { TextButton({ raw.clear(); motion.clear(); info = 0 to 0L; confirm = false }) { Text("Delete") } },
         dismissButton = { TextButton({ confirm = false }) { Text("Keep") } })
 }
 
