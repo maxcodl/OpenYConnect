@@ -29,4 +29,16 @@ class TrackTest {
         assertEquals(emptyList<Int>(), sizes(trip(at(0, 0), at(200, 900))))
         assertEquals(emptyList<Int>(), sizes(trip()))
     }
+
+    @Test fun theRouteIsColouredBySpeed() { // bands of 20 km/h, as in the speed chart
+        val t = trip(at(0, 0), at(5, 20), at(10, 60), at(15, 120), at(20, 180))
+            .copy(trace = listOf(at(0, 10), at(5, 10), at(10, 50), at(15, 50), at(20, 50)))
+        // Runs share their end points, so the line has no holes.
+        assertEquals(listOf(0 to 0..1, 1 to 1..2, 2 to 2..4), t.speedRuns(t.trackParts()[0]))
+    }
+
+    @Test fun aRideWithoutSpeedsGetsOnePlainRun() {
+        val t = trip(at(0, 0), at(2, 20), at(4, 40))
+        assertEquals(listOf(null to 0..2), t.speedRuns(t.trackParts()[0]))
+    }
 }

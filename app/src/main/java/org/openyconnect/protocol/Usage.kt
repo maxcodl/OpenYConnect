@@ -45,6 +45,9 @@ object Usage {
         return if (s.drop(1).sum() > 0) Speeds(s[0], s.drop(1)) else null
     }
 
+    /** Which of [Speeds.bandS] a speed falls in. */
+    fun band(kmh: Int) = (kmh / 20).coerceIn(0, 5)
+
     /** Names of [Speeds.bandS]; [unit] turns km/h into what the rider reads. */
     fun speedLabels(unit: (Double) -> Double): List<String> {
         val edges = listOf(20, 40, 60, 80, 100).map { Math.round(unit(it.toDouble())) }

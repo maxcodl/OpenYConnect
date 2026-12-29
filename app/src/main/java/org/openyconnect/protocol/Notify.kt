@@ -33,6 +33,10 @@ object Notify {
     /** Slot 4 (SNS) or 5 (e-mail) set alongside slot 3; SMS uses slot 3 only. */
     private fun extraSlot(pkg: String) = when (pkg) { in SMS_APPS -> null; GMAIL -> 4; else -> 3 }
 
+    /** Goes up with every message, for units that are told about each one ([Sccu1]). */
+    @Volatile var news = 0
+        private set
+
     private var lastMsg = ""
     private var lastMsgAt = 0L
 
@@ -42,7 +46,7 @@ object Notify {
         val key = "$pkg|$from|$body"
         if (key == lastMsg && now - lastMsgAt < 60_000) return
         lastMsg = key; lastMsgAt = now
-        slots[2] = 1
+        slots[2] = 1; news++
         extraSlot(pkg)?.let { slots[it] = 1 }
         title = when (pkg) { in SMS_APPS -> "SMS"; GMAIL -> "Gmail"; else -> appLabel }
         sender = from; text = body

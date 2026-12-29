@@ -298,9 +298,9 @@ private fun Advanced(s: Settings, st: Style, pick: (ColorTarget) -> Unit) {
     Section("Tachometer")
     Panel(Modifier.fillMaxWidth()) {
         Label("Style"); Spacer(Modifier.height(6.dp))
-        Segmented(listOf("arc" to "Arc", "bar" to "Shift bar", "digital" to "Digital"), s.gaugeStyle) { s.gaugeStyle = it }
+        Segmented(listOf("arc" to "Compact", "large" to "Large", "bar" to "Shift bar", "digital" to "Digital"), s.gaugeStyle) { s.gaugeStyle = it }
         ToggleRow(Icons.Rounded.Speed, "Dials on tiles", "Off shows numbers only", s.tileDials) { s.tileDials = it }
-        if (s.gaugeStyle == "arc") {
+        if (s.gaugeStyle == "arc" || s.gaugeStyle == "large") {
             SliderRow("Arc thickness", "%.0f%%".format(s.gaugeThickness * 100), s.gaugeThickness, 0.02f..0.14f) { s.gaugeThickness = it }
             SliderRow("Arc sweep", "%.0f°".format(s.gaugeSweep), s.gaugeSweep, 180f..300f) { s.gaugeSweep = it }
             Spacer(Modifier.height(8.dp))

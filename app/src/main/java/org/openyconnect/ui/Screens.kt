@@ -144,6 +144,16 @@ fun RideScreen(s: Settings, acts: Actions, onPair: () -> Unit) {
         gearMem[0]
     } }
 
+    // Sideways: the gauge stays put on the left, everything else scrolls beside it. Editing keeps the single column.
+    if (landscape() && !edit) return Cockpit(layout, s, acts, u, lastGear.takeIf { Bike.model.gears }) {
+        Row(Modifier.fillMaxWidth().padding(bottom = gap), verticalAlignment = Alignment.CenterVertically) {
+            Text(bikeTitle(s), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            IconButton({ edit = true }) { Icon(Icons.Rounded.Edit, "Edit dashboard", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+            StatusPill(Bike.status)
+        }
+        if (s.qr.isNotEmpty()) GpsWarning(Modifier.fillMaxWidth().padding(bottom = gap))
+    }
+
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
         Row(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(bikeTitle(s), Modifier.weight(1f), style = Wordmark, color = MaterialTheme.colorScheme.onBackground,
@@ -173,13 +183,9 @@ fun RideScreen(s: Settings, acts: Actions, onPair: () -> Unit) {
         if (edit) Text("Move, resize, recolor or remove widgets. Changes save as you go.",
             Modifier.padding(bottom = 8.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
-        // Wide widgets take a row; half-width ones pair up in order.
-        var i = 0
-        while (i < layout.size) {
-            val a = layout[i]
-            val b = layout.getOrNull(i + 1)?.takeIf { !a.wide && !it.wide }
+        Widgets.rows(layout).forEachIndexed { i, row ->
             Row(Modifier.fillMaxWidth().padding(top = if (i == 0) 0.dp else gap), horizontalArrangement = Arrangement.spacedBy(gap)) {
-                for (w in listOfNotNull(a, b)) {
+                for (w in row) {
                     val idx = layout.indexOf(w)
                     Column((if (w.wide) Modifier.fillMaxWidth() else Modifier.weight(1f)).reveal(idx)) {
                         Accent(w.color) { RideWidget(w, s, acts, u, lastGear.takeIf { Bike.model.gears }, Modifier.fillMaxWidth()) }
@@ -194,9 +200,8 @@ fun RideScreen(s: Settings, acts: Actions, onPair: () -> Unit) {
                         )
                     }
                 }
-                if (!a.wide && b == null) Spacer(Modifier.weight(1f))
+                if (row.size == 1 && !row[0].wide) Spacer(Modifier.weight(1f))
             }
-            i += if (b != null) 2 else 1
         }
         if (layout.isEmpty()) EmptyState(Icons.Rounded.Dashboard, "Empty dashboard", "Tap Add to put widgets back.")
         if (edit) TextButton({ save(Widgets.default) }, Modifier.align(Alignment.CenterHorizontally).padding(top = gap)) { Text("Reset to default layout") }
@@ -211,6 +216,47 @@ fun RideScreen(s: Settings, acts: Actions, onPair: () -> Unit) {
             save(layout.map { if (it === w) it.copy(color = c?.toArgb() ?: 0) else it }); coloring = null
         }
     }
+}
+
+@Composable
+fun landscape() = androidx.compose.ui.platform.LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+
+/** Two halves like a motorcycle's display: speed, rpm and the ride on the left, the other widgets on the right. A large gauge gets the left to itself. */
+@Composable
+private fun Cockpit(widgets: List<WidgetCfg>, s: Settings, acts: Actions, u: Units, gear: String?, header: @Composable ColumnScope.() -> Unit) {
+    val gauge = widgets.firstOrNull { it.id == "gauge" }
+    val large = LocalStyle.current.gaugeStyle == "large"
+    val left = if (large) listOfNotNull(gauge) else widgets.filter { it.id in setOf("gauge", "link", "trip") }.sortedBy { it.id != "gauge" }
+    Row(Modifier.fillMaxSize().padding(start = 12.dp, end = 12.dp, top = 8.dp), horizontalArrangement = Arrangement.spacedBy(gap)) {
+        if (gauge != null && large) BoxWithConstraints(Modifier.weight(1f).fillMaxHeight().padding(bottom = 8.dp + LocalBottomInset.current), contentAlignment = Alignment.Center) {
+            // The dial is 1.25 times as wide as high (plus the panel's 12 dp edges): fit whichever side runs out first.
+            val w = minOf(maxWidth, (maxHeight - 24.dp) * 1.25f + 24.dp)
+            Accent(gauge.color) { RideWidget(gauge, s, acts, u, gear, Modifier.width(w)) }
+        }
+        else if (left.isNotEmpty()) Column(Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(gap)) {
+            for (w in left) Accent(w.color) { RideWidget(w.copy(wide = true), s, acts, u, gear, Modifier.fillMaxWidth()) }
+            Spacer(Modifier.height(LocalBottomInset.current))
+        }
+        Column(Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState())) {
+            header()
+            Widgets.rows(widgets - left.toSet()).forEachIndexed { i, row ->
+                Row(Modifier.fillMaxWidth().padding(top = if (i == 0) 0.dp else gap), horizontalArrangement = Arrangement.spacedBy(gap)) {
+                    for (w in row) Box(Modifier.weight(1f)) { Accent(w.color) { RideWidget(w, s, acts, u, gear, Modifier.fillMaxWidth()) } }
+                    if (row.size == 1 && !row[0].wide) Spacer(Modifier.weight(1f))
+                }
+            }
+            Spacer(Modifier.height(8.dp + LocalBottomInset.current))
+        }
+    }
+}
+
+/** The dashboard for a car's screen: a fixed set that fits without scrolling. */
+@Composable
+fun CarCockpit(s: Settings) {
+    val none = remember { Actions({}, {}, {}, {}, {}, {}, {}, { false }, {}, {}, {}) }
+    val widgets = remember { listOf(WidgetCfg("gauge", true)) + listOf("coolant", "battery", "economy", "fuel").map { WidgetCfg(it, false) } + WidgetCfg("trip", true) }
+    val gear = Bike.t.gear.takeIf { Bike.model.gears }
+    Cockpit(widgets, s, none, s.units, gear) { Row(Modifier.padding(bottom = gap)) { StatusPill(Bike.status) } }
 }
 
 /** Gives one widget its own accent without touching the rest of the theme. */
@@ -273,6 +319,19 @@ private fun RideWidget(w: WidgetCfg, s: Settings, a: Actions, u: Units, gear: St
                     BigReadout(speed, u.speedLabel, t.rpm, gear)
                 }
                 "digital" -> BigReadout(speed, u.speedLabel, t.rpm, gear)
+                "arc" -> Row(verticalAlignment = Alignment.CenterVertically) {
+                    TachGauge(t.rpm, max, s.shiftRpm, Modifier.width(150.dp), numbers = false) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("%,d".format(t.rpm), style = MaterialTheme.typography.titleLarge, maxLines = 1)
+                            Label("rpm")
+                        }
+                    }
+                    Row(Modifier.weight(1f), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.Bottom) {
+                        RollingNumber(speed, MaterialTheme.typography.displayLarge.copy(fontSize = 64.sp, lineHeight = 64.sp))
+                        Text(" ${u.speedLabel}", Modifier.padding(bottom = 10.dp), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    gear?.let { GearBadge(it) }
+                }
                 else -> TachGauge(t.rpm, max, s.shiftRpm, Modifier.fillMaxWidth(), bottom = { gear?.let { GearBadge(it) } }) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         RollingNumber(speed, MaterialTheme.typography.displayLarge.copy(fontSize = 88.sp, lineHeight = 88.sp))
@@ -480,9 +539,7 @@ private fun SpeedPanel(speeds: org.openyconnect.protocol.Usage.Speeds, units: Un
     val usage = org.openyconnect.protocol.Usage
     UsagePanel(Icons.Rounded.Speed, "How fast you ride", "${speeds.below40Pct}%",
         "of your riding time is below %.0f %s.".format(units.speed(40.0), units.speedLabel)) {
-        val n = speeds.bandS.size
-        val colors = List(n) { androidx.compose.ui.graphics.lerp(Color(0xFF4C8DFF), Color(0xFFFF7A3D), it / (n - 1f)) }
-        ColumnChart(speeds.bandS, usage.speedLabels(units::speed), colors, top = usage::shortTime)
+        ColumnChart(speeds.bandS, usage.speedLabels(units::speed), SPEED_COLORS, top = usage::shortTime)
         Spacer(Modifier.height(8.dp))
         Text("Top: time spent. Bottom: ${units.speedLabel}. Counted by the ${vehicleWord().lowercase()} since new, updated when it connects. Standing still after starting the engine: ${usage.shortTime(speeds.stoppedS)}.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -598,7 +655,7 @@ private fun DayCard(rides: List<Trip>, u: Units, monthly: Boolean, onOpen: (Trip
     val routes = remember(rides) { rides.flatMap { it.geo() } }
     var full by remember { mutableStateOf(false) }
     val title = (if (monthly) monthFmt else dateFmt).format(Date(rides.last().start))
-    if (full) MapDialog(routes, "$title · %.1f %s".format(u.dist(km), u.distLabel)) { full = false }
+    if (full) MapDialog(routes, "$title · %.1f %s".format(u.dist(km), u.distLabel), u) { full = false }
     Panel(Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -704,7 +761,7 @@ private fun TripSheet(shown: Trip, u: Units, onClose: () -> Unit) {
             val geo = remember(trip) { trip.geo() }
             if (geo.isNotEmpty()) {
                 RouteSketch(geo, Modifier.fillMaxWidth().height(240.dp), onClick = { full = true })
-                if (full) MapDialog(geo, dayFmt.format(Date(trip.start))) { full = false }
+                if (full) MapDialog(geo, dayFmt.format(Date(trip.start)), u) { full = false }
                 if (trip.routeIncomplete) Text("Parts of the route are missing: GPS was off or had no signal.", Modifier.padding(top = 6.dp),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else Text("No GPS track for this ride (recorded before GPS logging, or without a location fix).",

@@ -51,6 +51,7 @@ class BikeService : Service(), BikeLink.Listener {
     private var resumed = false // this connection continues a ride recorded before a dropout
     private val gapTimer = Runnable { if (gap.isOpen) finishRide() }
     private var lowFuelWarned = false // once per ride
+    private var health = HealthWatch()
     private var paused = false
     private val reconnect = Runnable { if (!paused) connect() }
     private var fix: Location? = null
@@ -288,7 +289,7 @@ class BikeService : Service(), BikeLink.Listener {
         val ride = recorder?.takeIf { it.worthKeeping }?.snapshot(withTrace = true)
         // Not stored (disk full)? Then the checkpoint stays, to be recovered at the next start.
         if (ride == null || Bike.addTrip(this, ride)) TripStore.checkpoint(this, null) else onLog("⚠ Ride could not be saved")
-        lowFuelWarned = false
+        lowFuelWarned = false; health = HealthWatch()
         recorder = null; Bike.current = null; lastCheckpoint = 0
         if (ride != null) AutoBackup.run(this)
     }
@@ -329,6 +330,23 @@ class BikeService : Service(), BikeLink.Listener {
         nm.notify(3, Notification.Builder(this, "warn").setSmallIcon(R.drawable.ic_stat_tach)
             .setContentTitle("Low fuel").setContentText("$msg (estimate from your last fill-up)").setAutoCancel(true)
             .setContentIntent(PendingIntent.getActivity(this, 3, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
+            .build())
+    }
+
+    /** Trouble with the engine or charging: phone notification + a message on the dash. */
+    private fun alert(h: Health) {
+        val (title, msg) = when (h) {
+            Health.HOT -> "Engine too hot" to "Coolant at ${tele.coolant} °C. Stop when it's safe and let it cool down. Don't open the radiator cap while it's hot."
+            Health.NOT_CHARGING -> "Battery not charging" to "Only %.1f V with the engine running. It may not start again: have the charging system checked.".format(tele.volts)
+            Health.FAULT -> "Engine fault reported" to (if (tele.faults > 0) "Code ${tele.faultCode}. " else "The engine warning lamp is on. ") + "Have it checked at a workshop."
+        }
+        onLog("⚠ $title: $msg")
+        Notify.message(packageName, "Engine", title, msg)
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel("warn", "Problems", NotificationManager.IMPORTANCE_HIGH))
+        nm.notify("health${h.name}".hashCode(), Notification.Builder(this, "warn").setSmallIcon(R.drawable.ic_stat_tach)
+            .setContentTitle(title).setContentText(msg).setStyle(Notification.BigTextStyle().bigText(msg)).setAutoCancel(true)
+            .setContentIntent(PendingIntent.getActivity(this, 5, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
             .build())
     }
 
@@ -424,6 +442,7 @@ class BikeService : Service(), BikeLink.Listener {
                 }
                 val r = recorder ?: TripRecorder(now).also { recorder = it }
                 r.sample(tele, now)
+                health.check(tele, now).forEach(::alert)
                 if (now - currentPublished >= 1000) { currentPublished = now; Bike.current = r.snapshot(now) }
                 if (now - lastCheckpoint > 30_000 && r.worthKeeping) {
                     lastCheckpoint = now

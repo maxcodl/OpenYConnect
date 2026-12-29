@@ -64,6 +64,8 @@ class BikeLink(
     @Volatile private var authorized = false
     @Volatile private var stopped = false
     private val login = Login()
+    /** Set for the unit type that takes the short messages. */
+    private val sccu1 = if (Sccu1.uses(creds.ccuId)) Sccu1() else null
 
     /** Setup that stalls anywhere (scan, discovery, MTU, auth) ends as a disconnect, so the service retries. */
     private val watchdog = SetupWatchdog({ ms, run -> main.postDelayed(run, ms) }) { reason ->
@@ -120,6 +122,12 @@ class BikeLink(
             val fresh = PhoneStatus.signal >= 0 && android.os.SystemClock.elapsedRealtime() - PhoneStatus.signalAt < 10_000
             val signal = (if (fresh) PhoneStatus.signal else runCatching { ctx.getSystemService(TelephonyManager::class.java).signalStrength?.level }.getOrNull())
                 ?: PhoneStatus.signal.takeIf { it >= 0 } ?: 0
+            if (sccu1 != null) {
+                if (battery != lastBattery) { lastBattery = battery; log("Phone status → bike: battery $battery% [TX 0xA6]") }
+                write(sccu1.status(LocalDateTime.now(), battery)); write(sccu1.notices())
+                main.postDelayed(this, Sccu1.INTERVAL_MS)
+                return
+            }
             org.openyconnect.MediaBridge.refresh(ctx)
             val frame = PhoneStatus.frame(LocalDateTime.now(), battery, signal, statusCounter++ and 0xFF, Notify.slotBytes())
             if (battery != lastBattery || signal != lastSignal) {
@@ -243,7 +251,7 @@ class BikeLink(
             if (login.accepts(f)) {
                 if (f.type != Pairing.MSG_AUTH_REPLY) log("Already logged in: the bike is sending data")
                 authorized = true; watchdog.disarm()
-                main.post { listener.onAuthorized() }; main.post(statusTick); main.post(telTick)
+                main.post { listener.onAuthorized() }; main.post(statusTick); if (sccu1 == null) main.post(telTick)
             } else if (f.type == Pairing.MSG_AUTH_REPLY && !authorized)
                 log("Auth rejected (StartProcessingFlg=${f.local(Pairing.LOCAL_AUTH_RESULT)?.data?.firstOrNull()?.toInt()})")
             main.post { listener.onFrame(f) }

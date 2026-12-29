@@ -13,6 +13,10 @@ data class Telemetry(
     val ignDeg: Int = 0,
     val mapKpa: Double = 0.0,
     val odoKm: Double? = null,
+    /** Faults the ECU reports right now, and the code of one (a DTC in hex). */
+    val faults: Int = 0, val faultCode: String = "",
+    /** The dash's engine warning lamp (Aerox 155). */
+    val warningLamp: Boolean = false,
     val fresh: Boolean = false, // true once any 0001 arrived this session
 ) {
     val engineOn get() = rpm > 0
@@ -30,10 +34,12 @@ data class Telemetry(
                 0x0001 -> if (d.size < 33) t else t.copy(
                     rpm = (b(0) shl 8) or b(1), kmh = b(2), throttlePct = b(8) * 125.0 / 256,
                     coolant = b(14) - 30, intake = b(15) - 30, volts = b(6) * 18.75 / 256,
-                    loadPct = b(27) * 100.0 / 255, ignDeg = b(4) - 30, mapKpa = b(16) * 127.0 / 256, fresh = true,
+                    loadPct = b(27) * 100.0 / 255, faults = b(23), faultCode = if (b(23) > 0) "%02X%02X".format(b(24), b(25)) else "", ignDeg = b(4) - 30, mapKpa = b(16) * 127.0 / 256, fresh = true,
                 )
                 0x023E -> if (d.size < 2) t else t.copy(fuelMlPerS = ((b(0) shl 8) or b(1)) / 100.0)
                 0x0048 -> if (d.size < 4) t else d.take(4).fold(0L) { a, x -> (a shl 8) or (x.toLong() and 0xFF) }.let { if (it == 0L) t else t.copy(odoKm = it / 10.0) } // 0 = not available (key-off)
+                // R15M: another meaning, under 6C.
+                0x023A -> if (f.type != 0x56) t else t.copy(warningLamp = d.any { it.toInt() != 0 })
                 else -> t
             }
         }
@@ -66,6 +72,26 @@ data class Trip(
             if (last == null || (p[0] - last[0] > GAP_S && metres(last, p) > GAP_M)) parts += mutableListOf(p) else parts.last() += p
         }
         return parts.filter { it.size >= 2 }
+    }
+
+    /** Runs of points in [part] ridden in the same speed band (see [Usage.band]; null = speed unknown). */
+    fun speedRuns(part: List<IntArray>): List<Pair<Int?, IntRange>> {
+        val runs = ArrayList<Pair<Int?, IntRange>>()
+        for (i in 1..part.lastIndex) {
+            val band = kmhAt((part[i - 1][0] + part[i][0]) / 2.0)?.let(Usage::band)
+            val last = runs.lastOrNull()
+            if (last != null && last.first == band) runs[runs.lastIndex] = band to last.second.first..i else runs += band to i - 1..i
+        }
+        return runs
+    }
+
+    /** Speed at a moment of the ride, between the samples of [trace]. */
+    private fun kmhAt(s: Double): Int? {
+        if (trace.isEmpty()) return null
+        val i = trace.binarySearch { it[0].compareTo(s) }.let { if (it < 0) -it - 1 else it }
+        val b = trace.getOrNull(i) ?: return trace.last()[1]
+        val a = trace.getOrNull(i - 1) ?: return b[1]
+        return (a[1] + (b[1] - a[1]) * (s - a[0]) / (b[0] - a[0])).toInt()
     }
 
     /** GPS missed a stretch: a cut in the line, or riding well before or after it. */

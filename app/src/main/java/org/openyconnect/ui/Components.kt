@@ -346,7 +346,7 @@ private fun rpmAnim(rpm: Int, shiftRpm: Int): Pair<State<Float>, State<Float>> {
  * flashes at the shift point. [center] sits in the circle, [bottom] in the arc's opening.
  */
 @Composable
-fun TachGauge(rpm: Int, maxRpm: Int, shiftRpm: Int, modifier: Modifier = Modifier, bottom: @Composable () -> Unit = {}, center: @Composable () -> Unit) {
+fun TachGauge(rpm: Int, maxRpm: Int, shiftRpm: Int, modifier: Modifier = Modifier, numbers: Boolean = true, bottom: @Composable () -> Unit = {}, center: @Composable () -> Unit) {
     val s = LocalStyle.current
     val c = MaterialTheme.colorScheme
     val (animS, flashS) = rpmAnim(rpm, shiftRpm)
@@ -398,7 +398,7 @@ fun TachGauge(rpm: Int, maxRpm: Int, shiftRpm: Int, modifier: Modifier = Modifie
                 val major = k % 2 == 0
                 val r1 = r - stroke * 0.85f; val r2 = r1 - if (major) stroke * 0.6f else stroke * 0.3f
                 if (s.gaugeTicks) drawLine(c.onSurfaceVariant.copy(alpha = if (major) 0.7f else 0.35f), pt(v, r1), pt(v, r2), strokeWidth = 1.5.dp.toPx())
-                if (major && s.gaugeNumbers) {
+                if (major && s.gaugeNumbers && numbers) {
                     val tr = measurer.measure("$k", labelStyle)
                     val p = pt(v, r2 - 11.dp.toPx())
                     drawText(tr, topLeft = Offset(p.x - tr.size.width / 2, p.y - tr.size.height / 2))

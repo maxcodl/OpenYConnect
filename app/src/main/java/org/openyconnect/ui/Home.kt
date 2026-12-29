@@ -63,17 +63,21 @@ import java.util.Locale
  * (a live MapView per card cost ~20 ms of frame time while the tab moved); the tap opens the real map.
  */
 @Composable
-fun RouteSketch(routes: List<List<GeoPoint>>, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null) {
+fun RouteSketch(routes: List<Leg>, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null) {
     val pal = org.openyconnect.MapPalette.of(MaterialTheme.colorScheme, false)
     val line = MaterialTheme.colorScheme.primary
     val dim = pal.label.copy(alpha = 0.10f)
     val path = remember(routes) {
         // Equirectangular: longitude shrinks with cos(latitude), so the shape isn't stretched.
-        val pts = routes.flatten()
+        val pts = routes.flatMap { it.points }
         if (pts.size < 2) return@remember null
         val lat0 = pts.sumOf { it.latitude } / pts.size
         val kx = kotlin.math.cos(Math.toRadians(lat0))
-        routes.filter { it.size >= 2 }.map { r0 -> val r = r0.filterIndexed { i, _ -> i % (r0.size / 400 + 1) == 0 || i == r0.size - 1 }; r.map { (it.longitude * kx).toFloat() to (-it.latitude).toFloat() } }
+        routes.flatMap { leg ->
+            val step = leg.points.size / 400 + 1
+            leg.runs.map { (band, range) -> band to range.filter { (it - range.first) % step == 0 || it == range.last }
+                .map { leg.points[it].let { p -> (p.longitude * kx).toFloat() to (-p.latitude).toFloat() } } }
+        }
     }
     Canvas(modifier.clip(tileShape).background(pal.land)
         // Offscreen = rasterised once into a texture and re-used while the card moves (strokes were re-tessellated every frame).
@@ -83,7 +87,7 @@ fun RouteSketch(routes: List<List<GeoPoint>>, modifier: Modifier = Modifier, onC
         val g = 28.dp.toPx()
         var x = g; while (x < size.width) { drawLine(dim, androidx.compose.ui.geometry.Offset(x, 0f), androidx.compose.ui.geometry.Offset(x, size.height), 1f); x += g }
         var y = g; while (y < size.height) { drawLine(dim, androidx.compose.ui.geometry.Offset(0f, y), androidx.compose.ui.geometry.Offset(size.width, y), 1f); y += g }
-        val all = rs.flatten()
+        val all = rs.flatMap { it.second }
         val minX = all.minOf { it.first }; val maxX = all.maxOf { it.first }
         val minY = all.minOf { it.second }; val maxY = all.maxOf { it.second }
         val pad = 24.dp.toPx()
@@ -93,13 +97,14 @@ fun RouteSketch(routes: List<List<GeoPoint>>, modifier: Modifier = Modifier, onC
         fun pt(p: Pair<Float, Float>) = androidx.compose.ui.geometry.Offset(ox + (p.first - minX) * sc, oy + (p.second - minY) * sc)
         val casing = androidx.compose.ui.graphics.drawscope.Stroke(8.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round)
         val top = androidx.compose.ui.graphics.drawscope.Stroke(4.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round)
-        val paths = rs.map { r -> androidx.compose.ui.graphics.Path().apply { r.forEachIndexed { i, p -> val o = pt(p); if (i == 0) moveTo(o.x, o.y) else lineTo(o.x, o.y) } } }
-        paths.forEach { drawPath(it, pal.land.copy(alpha = 0.9f), style = casing) }
-        paths.forEach { drawPath(it, line, style = top) }
+        val paths = rs.map { (band, r) -> (band?.let(SPEED_COLORS::get) ?: line) to androidx.compose.ui.graphics.Path().apply { r.forEachIndexed { i, p -> val o = pt(p); if (i == 0) moveTo(o.x, o.y) else lineTo(o.x, o.y) } } }
+        paths.forEach { (_, it) -> drawPath(it, pal.land.copy(alpha = 0.9f), style = casing) }
+        paths.forEach { (color, it) -> drawPath(it, color, style = top) }
         // Start and end of the (single) ride.
-        if (rs.size == 1) {
-            drawCircle(androidx.compose.ui.graphics.Color.White, 6.dp.toPx(), pt(rs[0].first())); drawCircle(line, 4.dp.toPx(), pt(rs[0].first()))
-            drawCircle(androidx.compose.ui.graphics.Color.White, 6.dp.toPx(), pt(rs[0].last())); drawCircle(pal.label, 4.dp.toPx(), pt(rs[0].last()))
+        if (routes.size == 1) {
+            val first = all.first(); val last = all.last()
+            drawCircle(androidx.compose.ui.graphics.Color.White, 6.dp.toPx(), pt(first)); drawCircle(line, 4.dp.toPx(), pt(first))
+            drawCircle(androidx.compose.ui.graphics.Color.White, 6.dp.toPx(), pt(last)); drawCircle(pal.label, 4.dp.toPx(), pt(last))
         }
     }
 }
@@ -109,9 +114,9 @@ fun RouteSketch(routes: List<List<GeoPoint>>, modifier: Modifier = Modifier, onC
  * so the screen around it still scrolls; [onClick] opens something bigger instead.
  */
 @Composable
-/** [routes]: several rides drawn together (a day's trips); [points] is the single route / pin position. */
+/** [routes]: several rides drawn together (a day's trips); [points] is the pin's position. */
 fun OsmMap(points: List<GeoPoint>, modifier: Modifier = Modifier, pin: Boolean = false, onClick: (() -> Unit)? = null,
-           routes: List<List<GeoPoint>> = listOf(points), interactive: Boolean = false) {
+           routes: List<Leg> = emptyList(), interactive: Boolean = false) {
     val dark = !LocalStyle.current.light
     val line = MaterialTheme.colorScheme.primary.toArgb()
     val pal = org.openyconnect.MapPalette.of(MaterialTheme.colorScheme, false) // follows the theme: Monet, AMOLED, racing...
@@ -150,8 +155,9 @@ fun OsmMap(points: List<GeoPoint>, modifier: Modifier = Modifier, pin: Boolean =
                 setPoints(pts); outlinePaint.color = color; outlinePaint.strokeWidth = width * density
                 outlinePaint.strokeCap = android.graphics.Paint.Cap.ROUND; outlinePaint.strokeJoin = android.graphics.Paint.Join.ROUND
             }
-            val drawn = routes.filter { it.size >= 2 }
-            drawn.forEach { m.overlays += route(it, line, 2.5f) }
+            routes.forEach { leg -> leg.runs.forEach { (band, r) ->
+                m.overlays += route(leg.points.subList(r.first, r.last + 1), band?.let { SPEED_COLORS[it].toArgb() } ?: line, 3.5f)
+            } }
             if (pin && points.isNotEmpty()) m.overlays += Marker(m).apply {
                 position = points.first(); setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER); setInfoWindow(null)
                 icon = android.graphics.drawable.GradientDrawable().apply {
@@ -161,7 +167,7 @@ fun OsmMap(points: List<GeoPoint>, modifier: Modifier = Modifier, pin: Boolean =
             }
             // Not zoomToBoundingBox: with a tiny/zero-size view or a degenerate box it hands osmdroid's
             // Projection.getCloserPixel a bad zoom, which loops forever on the main thread (0.10 ANRs).
-            val all = if (routes.size > 1) routes.flatten() else points
+            val all = routes.flatMap { it.points }.ifEmpty { points }
             fun fit() {
                 val points = all
                 if (points.isEmpty()) return
@@ -200,10 +206,10 @@ private fun tileFilter(land: androidx.compose.ui.graphics.Color, label: androidx
 
 /** Full-screen, zoomable map of one or more routes. */
 @Composable
-fun MapDialog(routes: List<List<GeoPoint>>, title: String, onClose: () -> Unit) {
+fun MapDialog(routes: List<Leg>, title: String, units: Units, onClose: () -> Unit) {
     androidx.compose.ui.window.Dialog(onClose, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-            OsmMap(routes.first(), Modifier.fillMaxSize(), routes = routes, interactive = true)
+            OsmMap(emptyList(), Modifier.fillMaxSize(), routes = routes, interactive = true)
             Row(Modifier.fillMaxWidth().statusBarsPadding().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 FilledTonalIconButton(onClose) { Icon(Icons.Rounded.Close, "Close") }
                 Spacer(Modifier.width(10.dp))
@@ -211,12 +217,33 @@ fun MapDialog(routes: List<List<GeoPoint>>, title: String, onClose: () -> Unit) 
                     .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)).padding(horizontal = 12.dp, vertical = 8.dp),
                     style = MaterialTheme.typography.titleSmall)
             }
+            // What the colours mean, up to the fastest one on this map.
+            routes.flatMap { it.runs }.mapNotNull { it.first }.maxOrNull()?.let { fastest ->
+                Row(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(12.dp)
+                    .clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)).padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.Bottom) {
+                    org.openyconnect.protocol.Usage.speedLabels(units::speed).take(fastest + 1).forEachIndexed { i, label ->
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                            Spacer(Modifier.height(4.dp))
+                            Box(Modifier.size(38.dp, 5.dp).clip(androidx.compose.foundation.shape.CircleShape).background(SPEED_COLORS[i]))
+                        }
+                    }
+                    Text(units.speedLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
         }
     }
 }
 
-/** The ride's route, one line per stretch with GPS. */
-fun Trip.geo() = trackParts().map { part -> part.map { GeoPoint(it[1] / 1e5, it[2] / 1e5) } }
+/** Slow to fast, one per speed band ([org.openyconnect.protocol.Usage.band]); the speed chart uses the same. */
+val SPEED_COLORS = listOf(0xFF4C8DFF, 0xFF2EC4D6, 0xFF4CC66B, 0xFFF2C744, 0xFFFF7A3D, 0xFFF0453A).map { androidx.compose.ui.graphics.Color(it) }
+
+/** A stretch of route with GPS; [runs] says which points were ridden in which speed band. */
+class Leg(val points: List<GeoPoint>, val runs: List<Pair<Int?, IntRange>>)
+
+fun Trip.geo() = trackParts().map { part -> Leg(part.map { GeoPoint(it[1] / 1e5, it[2] / 1e5) }, speedRuns(part)) }
 
 /** Battery saver on most phones cuts GPS with the screen off, and an app can't get around it. */
 private fun saverCutsGps(c: Context) = c.getSystemService(PowerManager::class.java).locationPowerSaveMode in setOf(

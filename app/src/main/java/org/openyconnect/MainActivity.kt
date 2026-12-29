@@ -27,6 +27,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.foundation.layout.*
@@ -169,9 +170,12 @@ class MainActivity : ComponentActivity() {
             val content = rememberLayerBackdrop()
             val glass = rememberCombinedBackdrop(LocalBgBackdrop.current, content)
             Box(Modifier.fillMaxSize()) {
-                CompositionLocalProvider(LocalBottomInset provides (if (floating) 88.dp else 80.dp) + navInset) {
+                // Sideways, height is scarce: the tabs move to the left edge.
+                val side = landscape()
+                CompositionLocalProvider(LocalBottomInset provides if (side) navInset else (if (floating) 88.dp else 80.dp) + navInset) {
                     // Own graphics layer: a nav redraw must not re-record this (that looped at 120 fps).
-                    Box(Modifier.fillMaxSize().graphicsLayer().layerBackdrop(content).padding(top = pad.calculateTopPadding())) {
+                    Box(Modifier.fillMaxSize().graphicsLayer().layerBackdrop(content).padding(top = pad.calculateTopPadding())
+                        .then(if (side) Modifier.windowInsetsPadding(SideInsets).padding(start = 72.dp) else Modifier)) {
                         // Visited tabs stay composed, so switching back costs no recomposition; only the
                         // shown ones sit on screen; the rest are laid out off-screen (culled, untouchable) so MapViews and lists have done their first layout before the slide. The slide + fade is one Animatable read in
                         // graphicsLayer: draw-only, nothing recomposes while it runs.
@@ -269,7 +273,8 @@ class MainActivity : ComponentActivity() {
                 }
                 // The nav has its own material/tint (e.g. liquid glass bar over solid AMOLED panels).
                 CompositionLocalProvider(LocalStyle provides LocalNavStyle.current) {
-                    if (floating) FloatingNav(tab, glass, Modifier.align(Alignment.BottomCenter)) { tab = it }
+                    if (side) SideNav(tab, glass, Modifier.align(Alignment.CenterStart)) { tab = it }
+                    else if (floating) FloatingNav(tab, glass, Modifier.align(Alignment.BottomCenter)) { tab = it }
                     else DockedNav(tab, glass, Modifier.align(Alignment.BottomCenter)) { tab = it }
                 }
             }
@@ -304,6 +309,30 @@ class MainActivity : ComponentActivity() {
             Border.NONE -> m
             Border.LINE -> m.border(1.dp, c.outlineVariant, shape)
             Border.GLASS -> m.border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.38f), Color.White.copy(alpha = 0.06f))), shape)
+        }
+    }
+
+    /** Camera cutout and navigation buttons at the left and right edges. */
+    private val SideInsets @Composable get() = WindowInsets.displayCutout.union(WindowInsets.navigationBars).only(WindowInsetsSides.Horizontal)
+
+    /** The tabs as a column on the left, for landscape. */
+    @Composable
+    private fun SideNav(tab: Tab, glass: Backdrop, modifier: Modifier, onTab: (Tab) -> Unit) = OnPanel {
+        val s = LocalStyle.current
+        val c = MaterialTheme.colorScheme
+        Column(modifier.fillMaxHeight().windowInsetsPadding(SideInsets).systemBarsPadding().padding(start = 8.dp, top = 8.dp, bottom = 8.dp).width(60.dp)
+            .navMaterial(RoundedCornerShape(s.radius), glass, edges = true).padding(6.dp), verticalArrangement = Arrangement.SpaceEvenly) {
+            Tab.entries.forEach { t ->
+                val sel = t == tab
+                Column(Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(min = 48.dp).clip(RoundedCornerShape((s.radius - 6.dp).coerceAtLeast(0.dp)))
+                    .background(if (sel) c.primary.copy(alpha = 0.18f) else Color.Transparent)
+                    .selectable(sel, role = Role.Tab) { onTab(t) }.padding(vertical = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                    val color = if (sel) c.primary else c.onSurfaceVariant
+                    Icon(t.shownIcon, t.shownLabel, tint = color)
+                    if (s.navLabels != "none") Text(t.shownLabel, color = color, style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false)
+                }
+            }
         }
     }
 

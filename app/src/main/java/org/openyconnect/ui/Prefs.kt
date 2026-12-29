@@ -113,7 +113,7 @@ class Settings(private val p: SharedPreferences) {
 
     // Gauge and motion
     var tileDials by look("tileDials", true)         // small dial on the value tiles
-    var gaugeStyle by look("gaugeStyle", "arc")       // arc | bar | digital
+    var gaugeStyle by look("gaugeStyle", "arc")       // arc (compact) | large | bar | digital
     var gaugeThickness by look("gaugeThickness", 0.065f)
     var gaugeSweep by look("gaugeSweep", 240f)
     var gaugeMax by look("gaugeMax", 12000)
@@ -267,6 +267,16 @@ class Units(private val mph: Boolean, private val fahrenheit: Boolean, private v
 data class WidgetCfg(val id: String, val wide: Boolean, val color: Int = 0)
 
 object Widgets {
+    /** Dashboard rows: wide widgets take one, half-width ones pair up in order. */
+    fun rows(l: List<WidgetCfg>): List<List<WidgetCfg>> {
+        val out = ArrayList<List<WidgetCfg>>()
+        for (w in l) {
+            val last = out.lastOrNull()
+            if (!w.wide && last?.size == 1 && !last[0].wide) out[out.lastIndex] = last + w else out += listOf(w)
+        }
+        return out
+    }
+
     /** id → (title, can be half width). */
     val catalog = linkedMapOf(
         "gauge" to ("Tachometer + speed" to false),
