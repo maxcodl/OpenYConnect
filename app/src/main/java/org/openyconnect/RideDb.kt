@@ -10,7 +10,7 @@ import java.io.File
 
 /** rides.db: one row per ride, keyed by its start time. Used through [TripStore]. */
 object RideDb {
-    /** Table with at most one row: the ride being recorded. */
+    /** The ride being recorded, and finished ones that couldn't be saved yet. */
     const val OPEN = "open_ride"
     private var helper: Helper? = null
     @Synchronized fun of(ctx: Context): SQLiteDatabase = (helper ?: Helper(ctx.applicationContext).also { helper = it }).writableDatabase
@@ -20,6 +20,7 @@ object RideDb {
     private class Helper(ctx: Context) : SQLiteOpenHelper(ctx, "rides.db", null, 4, { db ->
         val path = db.path
         runCatching { db.close() }
+        TripStore.markDamaged(ctx)
         val now = System.currentTimeMillis()
         for (part in listOf("", "-wal", "-shm")) File(path + part).let { if (it.exists()) it.renameTo(File("$path.bad-$now$part")) }
     }) {

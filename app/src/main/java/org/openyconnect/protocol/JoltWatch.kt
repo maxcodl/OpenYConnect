@@ -29,7 +29,7 @@ class JoltWatch {
     fun events(): List<IntArray> = found.map { it.clone() }
 
     companion object {
-        const val BRAKE = 1; const val ACCEL = 2
+        const val BRAKE = 1; const val ACCEL = 2; const val BUMP = 3 // from [BumpWatch]
         /** m/s²; about 9 km/h gained or lost within a second. */
         const val LIMIT = 2.5
         private const val WINDOW_MS = 1_000L

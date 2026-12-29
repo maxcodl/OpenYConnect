@@ -151,7 +151,8 @@ fun RideScreen(s: Settings, acts: Actions, onPair: () -> Unit) {
             IconButton({ edit = true }) { Icon(Icons.Rounded.Edit, "Edit dashboard", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
             StatusPill(Bike.status)
         }
-        if (s.qr.isNotEmpty()) GpsWarning(Modifier.fillMaxWidth().padding(bottom = gap))
+        if (s.qr.isEmpty()) PairPanel(onPair) else GpsWarning(Modifier.fillMaxWidth().padding(bottom = gap))
+        if (layout.isEmpty()) EmptyState(Icons.Rounded.Dashboard, "Empty dashboard", "Tap the pencil, then Add, to put widgets back.")
     }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
@@ -166,19 +167,7 @@ fun RideScreen(s: Settings, acts: Actions, onPair: () -> Unit) {
                 StatusPill(Bike.status)
             }
         }
-        if (s.qr.isEmpty() && !edit) {
-            Panel(Modifier.fillMaxWidth().padding(bottom = 12.dp), onClick = onPair) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.QrCodeScanner, null, tint = MaterialTheme.colorScheme.primary)
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text("Pair your bike", style = MaterialTheme.typography.titleMedium)
-                        Text("Scan the QR code on the Y-Connect module", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    Icon(Icons.Rounded.ChevronRight, null)
-                }
-            }
-        }
+        if (s.qr.isEmpty() && !edit) PairPanel(onPair)
         if (!edit && s.qr.isNotEmpty()) GpsWarning(Modifier.fillMaxWidth().padding(bottom = 12.dp))
         if (edit) Text("Move, resize, recolor or remove widgets. Changes save as you go.",
             Modifier.padding(bottom = 8.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -220,6 +209,32 @@ fun RideScreen(s: Settings, acts: Actions, onPair: () -> Unit) {
 
 @Composable
 fun landscape() = androidx.compose.ui.platform.LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+
+@Composable
+private fun PairPanel(onPair: () -> Unit) = Panel(Modifier.fillMaxWidth().padding(bottom = 12.dp), onClick = onPair) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Icon(Icons.Rounded.QrCodeScanner, null, tint = MaterialTheme.colorScheme.primary)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text("Pair your bike", style = MaterialTheme.typography.titleMedium)
+            Text("Scan the QR code on the Y-Connect module", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Icon(Icons.Rounded.ChevronRight, null)
+    }
+}
+
+/** The ride history is missing or incomplete: says so instead of looking like a fresh install. */
+@Composable
+private fun RidesProblem() {
+    val ctx = LocalContext.current
+    Panel(Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
+        Text(if (Bike.ridesUnread) "Your rides couldn't be read" else "Your ride history was damaged", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.error)
+        Text(if (Bike.ridesUnread) "Close the app fully and open it again. Backups are paused until the rides can be read."
+            else "The damaged file is kept on this phone, and older automatic backups won't be deleted. Restore a backup in Settings to get your rides back.",
+            Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (!Bike.ridesUnread) TextButton({ Bike.acceptLoss(ctx) }, Modifier.align(Alignment.End)) { Text("Continue without them") }
+    }
+}
 
 /** Two halves like a motorcycle's display: speed, rpm and the ride on the left, the other widgets on the right. A large gauge gets the left to itself. */
 @Composable
@@ -395,7 +410,7 @@ private fun RideWidget(w: WidgetCfg, s: Settings, a: Actions, u: Units, gear: St
             }
         }
         "odometer" -> {
-            val odo = ecuOdo()?.let { OdoCal.shown(it, OdoCal.parse(s.odoCal)) }
+            val odo = Bike.ecuOdo()?.let { OdoCal.shown(it, OdoCal.parse(s.odoCal)) }
             Metric(Icons.Rounded.Route, "Odometer", odo?.let { "%,.1f".format(u.dist(it)) } ?: "--", u.distLabel, modifier)
         }
         "parking" -> ParkingCard(modifier)
@@ -451,7 +466,7 @@ private fun RideWidget(w: WidgetCfg, s: Settings, a: Actions, u: Units, gear: St
                 }
                 TripCard(trip, u) { open = true }
             }
-            if (open) TripSheet(trip, u) { open = false }
+            if (open) TripSheet(trip, rememberInsights(Bike.trips), u) { open = false }
         } ?: Metric(Icons.Rounded.Flag, "Last ride", "-", "", modifier)
     }
 }
@@ -592,7 +607,9 @@ fun TripsScreen(s: Settings) {
             if (monthly) d.withDayOfMonth(1) else d
         }.values.toList()
     }
+    val insights = rememberInsights(trips)
     LazyScreen("Trips") {
+        if (Bike.ridesDamaged || Bike.ridesUnread) item(key = "problem") { RidesProblem() }
         if (trips.isNotEmpty()) item(key = "mode") {
             Column {
                 Segmented(listOf("day" to "Daily", "month" to "Monthly"), if (monthly) "month" else "day") { monthly = it == "month" }
@@ -615,6 +632,7 @@ fun TripsScreen(s: Settings) {
                 }
             }
         }
+        insights?.takeIf { it.knownKm > 0 }?.let { item(key = "insights") { InsightsPanel(it, trips, u, Modifier.padding(top = gap)) } }
         item(key = "recording") { RecordingPanel(u, noRides = trips.isEmpty()) }
         // One card per day: the day's totals and all its routes on one map, then each ride as a row.
         itemsIndexed(days, key = { _, day -> (if (monthly) "m" else "d") + day.first().start }) { i, day ->
@@ -624,7 +642,7 @@ fun TripsScreen(s: Settings) {
             }
         }
     }
-    open?.let { trip -> TripSheet(trip, u) { open = null } }
+    open?.let { trip -> TripSheet(trip, insights, u) { open = null } }
 }
 
 /** Live ride + the empty state. Its own scope: Bike.current changes every second while riding, the rest of the tab doesn't. */
@@ -757,7 +775,7 @@ private fun Chip(icon: ImageVector, text: String) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun TripSheet(shown: Trip, u: Units, onClose: () -> Unit) {
+private fun TripSheet(shown: Trip, insights: org.openyconnect.protocol.Insights.Report?, u: Units, onClose: () -> Unit) {
     val ctx = LocalContext.current
     // Rating replaces the trip in Bike.trips; follow the live copy.
     val trip = Bike.trips.firstOrNull { it.start == shown.start } ?: shown
@@ -798,6 +816,7 @@ private fun TripSheet(shown: Trip, u: Units, onClose: () -> Unit) {
                 Stat("Max rpm", "%,d".format(trip.maxRpm), "", Modifier.weight(1f))
                 Stat("Max coolant", "${u.temp(trip.maxCoolant)}", u.tempLabel, Modifier.weight(1f))
             }
+            RideInsights(insights, trip, Modifier.padding(top = 20.dp))
             if (trip.trace.size > 2) {
                 val c = MaterialTheme.colorScheme; val st = LocalStyle.current
                 // Name, unit, column, colour, decimals, bottom of the chart, conversion.
@@ -1003,7 +1022,7 @@ private fun TankPanel(s: Settings, avgKmL: Double?, cur: String) {
 @Composable
 private fun FillDialog(s: Settings, cur: String, onClose: () -> Unit) {
     val pts = OdoCal.parse(s.odoCal)
-    val ecu = ecuOdo()
+    val ecu = Bike.ecuOdo()
     val guess = ecu?.let { OdoCal.shown(it, pts) }
     var full by remember { mutableStateOf(true) }
     var liters by remember { mutableStateOf(0f) }
@@ -1079,7 +1098,7 @@ fun BikeScreen(s: Settings) {
             }
         }
         item {
-            val odo = ecuOdo()?.let { OdoCal.shown(it, OdoCal.parse(s.odoCal)) }
+            val odo = Bike.ecuOdo()?.let { OdoCal.shown(it, OdoCal.parse(s.odoCal)) }
             Pair2(
                 { Metric(Icons.Rounded.Route, "Odometer", odo?.let { "%,.0f".format(units.dist(it)) } ?: "-", units.distLabel, it) },
                 { Metric(Icons.Rounded.Timer, "ECU hours", e[0xF1A1]?.let { fmt(u(it, 0, 4) / 3600.0, 0) } ?: "-", "h", it) },
@@ -1114,13 +1133,10 @@ fun BikeScreen(s: Settings) {
     }
 }
 
-/** ECU odometer: live, else the end of the last recorded ride. */
-fun ecuOdo(): Double? = Bike.t.odoKm ?: Bike.trips.firstOrNull()?.let { (it.odoStart ?: return@let null) + it.distanceKm }
-
 /** Lets the rider match the app's odometer to the dash, and corrects the drift once two readings exist. */
 @Composable
 private fun OdoMatch(s: Settings) {
-    val ecu = ecuOdo() ?: return
+    val ecu = Bike.ecuOdo() ?: return
     val pts = OdoCal.parse(s.odoCal)
     val rate = OdoCal.rate(pts)
     val shown = OdoCal.shown(ecu, pts)
@@ -1276,6 +1292,8 @@ fun SettingsScreen(s: Settings, a: Actions) {
                 if (gears) ToggleRow(Icons.Rounded.Vibration, "Vibrate at shift point", "Short double buzz each time", s.shiftBuzz) { s.shiftBuzz = it }
                 Spacer(Modifier.height(8.dp))
                 ToggleRow(Icons.Rounded.LightMode, "Keep screen on", "While the app is open", s.keepOn) { s.keepOn = it }
+                Spacer(Modifier.height(8.dp))
+                ToggleRow(Icons.Rounded.Vibration, "Mark possible bumps", "Uses the phone's motion sensor while the engine runs. Experimental: it can miss some and mark wrong ones.", s.findBumps) { s.findBumps = it }
                 Spacer(Modifier.height(12.dp))
                 Label("Open on")
                 Spacer(Modifier.height(6.dp))

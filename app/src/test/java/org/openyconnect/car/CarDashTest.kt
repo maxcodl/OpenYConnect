@@ -18,7 +18,33 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class CarDashTest {
-    @After fun reset() { Bike.running = false }
+    private val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+    private val prefs = app.getSharedPreferences("bike", android.content.Context.MODE_PRIVATE)
+    @After fun reset() { Bike.running = false; Bike.ecu.clear() }
+
+    private fun press() {
+        val car = TestCarContext.createCarContext(app)
+        SessionController(DashSession(), car, Intent()).moveToState(Lifecycle.State.STARTED)
+        val template = car.getCarService(androidx.car.app.ScreenManager::class.java).top.onGetTemplate() as NavigationTemplate
+        template.actionStrip!!.actions.single().onClickDelegate!!.sendClick(object : androidx.car.app.OnDoneCallback {})
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+    }
+    private fun started() = org.robolectric.Shadows.shadowOf(app).nextStartedService != null
+
+    @Test fun connectInTheCarNeedsNearbyDevices() {
+        prefs.edit().putString("qr", "x").putBoolean("autoConnect", false).commit()
+        press()
+        assertEquals(false, started())
+        org.robolectric.Shadows.shadowOf(app).grantPermissions(android.Manifest.permission.BLUETOOTH_CONNECT, android.Manifest.permission.BLUETOOTH_SCAN)
+        press()
+        assertEquals(true, started()); assertEquals(true, prefs.getBoolean("autoConnect", false))
+    }
+
+    @Test fun stopInTheCarSticks() {
+        prefs.edit().putBoolean("autoConnect", true).commit(); Bike.running = true
+        press()
+        assertEquals(false, prefs.getBoolean("autoConnect", true))
+    }
 
     /** Title of the button on the car screen. */
     private fun button(): String {
@@ -47,9 +73,14 @@ class CarDashTest {
         assertEquals(true, shown.isShowing)
         assertEquals(800 to 480, shown.window!!.decorView.let { it.width to it.height })
         // Text on screen, read the way a screen reader would: proves Compose really ran.
-        val root = shown.window!!.decorView.findCompose()
-        val texts = (root as androidx.compose.ui.node.RootForTest).semanticsOwner.rootSemanticsNode.texts()
+        val root = shown.window!!.decorView.findCompose() as androidx.compose.ui.node.RootForTest
+        val texts = root.semanticsOwner.rootSemanticsNode.texts()
         for (t in listOf("Coolant", "Battery", "THIS RIDE")) assertEquals("$t in $texts", true, texts.any { it.equals(t, true) })
+        // A setting changes on the phone.
+        assertEquals(true, texts.any { "km/h" in it })
+        prefs.edit().putString("speedUnit", "mph").commit()
+        org.robolectric.shadows.ShadowLooper.idleMainLooper(1, java.util.concurrent.TimeUnit.SECONDS)
+        assertEquals(true, root.semanticsOwner.rootSemanticsNode.texts().any { "mph" in it })
         surface.onSurfaceDestroyed(c)
         assertEquals(false, shown.isShowing)
         session.moveToState(Lifecycle.State.DESTROYED)

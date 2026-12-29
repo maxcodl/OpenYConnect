@@ -252,15 +252,16 @@ fun MapDialog(routes: List<Leg>, title: String, units: Units, onClose: () -> Uni
 /** Slow to fast, one per speed band ([org.openyconnect.protocol.Usage.band]); the speed chart uses the same. */
 val SPEED_COLORS = listOf(0xFF4C8DFF, 0xFF2EC4D6, 0xFF4CC66B, 0xFFF2C744, 0xFFFF7A3D, 0xFFF0453A).map { androidx.compose.ui.graphics.Color(it) }
 
-/** Strong braking and acceleration ([org.openyconnect.protocol.JoltWatch]) on the map: kind to colour and name. */
+/** Strong braking and acceleration ([org.openyconnect.protocol.JoltWatch]) and bumps ([org.openyconnect.protocol.BumpWatch]) on the map: kind to colour and name. */
 val EVENT_MARKS = mapOf(
     org.openyconnect.protocol.JoltWatch.BRAKE to (androidx.compose.ui.graphics.Color(0xFFFF4FA3) to "Strong braking"),
-    org.openyconnect.protocol.JoltWatch.ACCEL to (androidx.compose.ui.graphics.Color(0xFF7C4DFF) to "Strong acceleration"))
+    org.openyconnect.protocol.JoltWatch.ACCEL to (androidx.compose.ui.graphics.Color(0xFF7C4DFF) to "Strong acceleration"),
+    org.openyconnect.protocol.JoltWatch.BUMP to (androidx.compose.ui.graphics.Color(0xFF8D5524) to "Possible bump"))
 
 /** "● 2 Strong braking" per kind that occurs in [kinds]. */
 @Composable
 fun EventLegend(kinds: List<Int>, modifier: Modifier = Modifier) {
-    Row(modifier, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+    androidx.compose.foundation.layout.FlowRow(modifier, horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         EVENT_MARKS.forEach { (kind, look) ->
             val n = kinds.count { it == kind }
             if (n > 0) Row(verticalAlignment = Alignment.CenterVertically) {
@@ -346,7 +347,7 @@ private fun since(ms: Long): String {
 
 private fun today() = LocalDate.now().toEpochDay()
 
-private fun shownOdo(s: Settings) = ecuOdo()?.let { OdoCal.shown(it, OdoCal.parse(s.odoCal)) }
+private fun shownOdo(s: Settings) = Bike.ecuOdo()?.let { OdoCal.shown(it, OdoCal.parse(s.odoCal)) }
 
 @Composable
 private fun levelColor(level: Int) = when (level) {

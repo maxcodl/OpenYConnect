@@ -126,6 +126,7 @@ class Settings(private val p: SharedPreferences) {
 
     // Ride
     var shiftRpm by pref("shiftRpm", 9500)
+    var findBumps by pref("findBumps", true)
     var shiftBuzz by pref("shiftBuzz", false)
     var keepOn by pref("keepOn", true)
     var widgets by pref("widgets", "")
@@ -295,8 +296,8 @@ object Widgets {
     )
     val default = listOf(
         WidgetCfg("gauge", true), WidgetCfg("link", true), WidgetCfg("coolant", false), WidgetCfg("intake", false),
-        WidgetCfg("battery", false), WidgetCfg("throttle", false), WidgetCfg("fuel", false),
-        WidgetCfg("economy", false), WidgetCfg("trip", true), WidgetCfg("odometer", true),
+        WidgetCfg("battery", false), WidgetCfg("throttle", false), WidgetCfg("load", false), WidgetCfg("fuel", false),
+        WidgetCfg("economy", false), WidgetCfg("odometer", false), WidgetCfg("trip", true),
         WidgetCfg("oil", true), WidgetCfg("parking", true), WidgetCfg("phone", true),
     )
 

@@ -23,6 +23,9 @@ class AutoBackupTest {
         assertEquals(listOf("OpenYConnect-auto-20260105-0900.json"), AutoBackup.expired(names))
     }
 
+    @Test fun removesNothingWhileTheRideHistoryIsDamaged() =
+        assertEquals(emptyList<String>(), AutoBackup.expired((1..9).map { "OpenYConnect-auto-2026010$it-0900.json" }, keepAll = true))
+
     @Test fun keepsEverythingUpToTheLimit() =
         assertEquals(emptyList<String>(), AutoBackup.expired(listOf("OpenYConnect-auto-20260105-0900.json")))
 }

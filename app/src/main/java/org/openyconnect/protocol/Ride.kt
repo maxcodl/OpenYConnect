@@ -140,7 +140,7 @@ data class Trip(
  * and from speed × time otherwise; fuel = ∫ 023E dt (matches the ECU's own F701 trip counter).
  */
 class TripRecorder(private val startMs: Long) {
-    companion object { const val TRACE_S = 2; const val MAX_GAP_S = 2.0 }
+    companion object { const val TRACE_S = 2; const val MAX_GAP_S = 2.0; private const val BUMP_KMH = 8 }
 
     private var lastMs = startMs
     private var speedKm = 0.0
@@ -156,10 +156,18 @@ class TripRecorder(private val startMs: Long) {
     private val trace = ArrayList<IntArray>()
     private val track = ArrayList<IntArray>()
     private val jolts = JoltWatch()
+    private val bumps = ArrayList<IntArray>()
+    private val speeds = ArrayDeque<Pair<Long, Int>>() // time, km/h: the last few seconds
 
     /** GPS fix while riding (the service already filters to a few metres / seconds apart). */
     fun fix(lat: Double, lon: Double, nowMs: Long) {
         track += intArrayOf(((nowMs - startMs) / 1000).toInt(), Math.round(lat * 1e5).toInt(), Math.round(lon * 1e5).toInt())
+    }
+
+    /** A knock from the phone's motion sensor ([BumpWatch]). It arrives a second or two late; only counts while riding. */
+    fun bump(ms: Long, peak: Double) {
+        val kmh = speeds.lastOrNull { it.first <= ms }?.takeIf { ms - it.first <= 2_000 }?.second ?: return
+        if (kmh >= BUMP_KMH) bumps += intArrayOf(((ms - startMs) / 1000).toInt(), JoltWatch.BUMP, Math.round(peak * 10).toInt(), kmh)
     }
 
     fun sample(t: Telemetry, nowMs: Long) {
@@ -174,6 +182,8 @@ class TripRecorder(private val startMs: Long) {
         t.odoKm?.let { if (odoStart == null) odoStart = it; odoLast = it }
         val s = ((nowMs - startMs) / 1000).toInt()
         jolts.check(t.kmh, nowMs, s)
+        speeds += nowMs to t.kmh
+        while (nowMs - speeds.first().first > 8_000) speeds.removeFirst()
         if (s >= nextTrace) { trace += intArrayOf(s, t.kmh, t.rpm, t.coolant ?: 0, Math.round(t.throttlePct * 10).toInt(), t.intake ?: 0,
             Math.round(t.volts * 10).toInt(), Math.round(t.loadPct).toInt(), Math.round(t.fuelLph * 100).toInt()); nextTrace = s + TRACE_S }
     }
@@ -182,7 +192,7 @@ class TripRecorder(private val startMs: Long) {
         val odo = (odoLast ?: 0.0) - (odoStart ?: 0.0)
         return Trip(startMs, nowMs, if (odo > 0) odo else speedKm, fuelMl, engineS, movingS,
             maxKmh, maxRpm, maxCoolant, odoStart, if (withTrace) trace.toList() else emptyList(),
-            if (withTrace) track.toList() else emptyList(), events = if (withTrace) jolts.events() else emptyList())
+            if (withTrace) track.toList() else emptyList(), events = if (withTrace) (jolts.events() + bumps.map { it.clone() }).sortedBy { it[0] } else emptyList())
     }
 
     /** A key-on without riding is not a trip. */

@@ -58,8 +58,9 @@ object Maintenance {
         if (json.isNotBlank()) return parse(json, defaults)
         if (oilOdo < 0) return defaults
         val days = (oilEveryMonths * 30.44).toInt()
+        // By name: every model's list has its own ids.
         return defaults.map {
-            if (it.id <= 2) it.copy(everyKm = oilEveryKm, everyDays = if (it.id == 1L) days else 0, lastOdo = oilOdo, lastDay = oilDay) else it
+            if (it.name == "Engine oil" || it.name == "Oil filter") it.copy(everyKm = oilEveryKm, everyDays = if (it.name == "Engine oil") days else 0, lastOdo = oilOdo, lastDay = oilDay) else it
         }
     }
 

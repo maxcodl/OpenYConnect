@@ -29,15 +29,34 @@ class Sccu1Test {
         assertEquals(2, Codec.decode(s.notices()).counter)
     }
 
-    @Test fun aCallIsReportedOnceWhenItChanges() {
+    private fun Sccu1.next(n: Int) = List(n) { flags(notices()) }
+    private val off = listOf("A0 00", "A0 00", "A0 00", "00 00") // call and missed call off, three times in case one is lost
+
+    @Test fun theCallIconGoesOffWhenTheCallIsAnsweredAndWhenItEnds() {
         val s = Sccu1()
-        assertEquals("00 00", flags(s.notices()))
+        assertEquals(listOf("00 00"), s.next(1))
         Notify.callState(1, now = 0)
-        assertEquals("40 00", flags(s.notices()))
-        assertEquals("00 00", flags(s.notices()))
+        assertEquals(listOf("40 00", "00 00"), s.next(2))
         Notify.callState(2)
-        assertEquals("80 00", flags(s.notices())) // answered; the R15M's "in call" slot means something else here
-        assertEquals("00 00", flags(s.notices()))
+        assertEquals(off, s.next(4))
+        Notify.callState(0)
+        assertEquals(off, s.next(4))
+    }
+
+    @Test fun aMissedOrRejectedCallLeavesNoIcon() {
+        val s = Sccu1()
+        Notify.callState(1, now = 0); s.next(1)
+        Notify.callState(0); Notify.missedCall(true)
+        assertEquals(off, s.next(4))
+        Notify.missedCall(true); Notify.missedCall(false)
+        assertEquals(listOf("00 00"), s.next(1))
+    }
+
+    @Test fun aNewCallStopsSwitchingOff() {
+        val s = Sccu1()
+        Notify.callState(1, now = 0); s.next(1); Notify.callState(0); s.next(1)
+        Notify.callState(1, now = 0)
+        assertEquals(listOf("40 00", "00 00"), s.next(2))
     }
 
     @Test fun everyNewMessageIsReported() {

@@ -42,6 +42,12 @@ object Bike {
     val log = StringBuilder()
     var logTick by mutableIntStateOf(0)
 
+    /** The ride database was damaged and replaced by an empty one; true until the rider restores a backup or accepts it. */
+    var ridesDamaged by mutableStateOf(false)
+    /** The rides couldn't be read this time. */
+    var ridesUnread by mutableStateOf(false)
+    fun acceptLoss(ctx: Context) { TripStore.acceptLoss(ctx); ridesDamaged = false }
+
     private var loaded = false
 
     /** Re-reads everything from storage (after a restore). */
@@ -50,7 +56,8 @@ object Bike {
     fun load(ctx: Context) {
         if (loaded) return
         loaded = true
-        trips = TripStore.load(ctx)
+        trips = TripStore.load(ctx); unsaved.clear()
+        ridesDamaged = TripStore.damaged(ctx); ridesUnread = TripStore.loadFailed
         burned = TripStore.burned(ctx)
         loadParking(ctx)
         // Last weather reading if under an hour old: the Weather widget and the dash page have something at once.
@@ -76,10 +83,25 @@ object Bike {
     fun fuelLeft(fills: String, tankL: Double, now: Long = System.currentTimeMillis()) =
         org.openyconnect.protocol.FuelLog.level(org.openyconnect.protocol.FuelLog.parse(fills), tankL, now, ::burnedL)
 
+    /** Rides (by start) in [trips] that couldn't be stored yet. */
+    private val unsaved = HashSet<Long>()
+
+    /** Saves rides left behind by a killed app or a full disk. Returns the ones that are safe now. */
+    fun recover(ctx: Context): List<Trip> {
+        val here = trips.filter { it.start in unsaved && TripStore.put(ctx, it) }
+        here.forEach { unsaved -= it.start; TripStore.endCheckpoint(ctx, it.start) }
+        val left = TripStore.recover(ctx)
+        if (left.isNotEmpty()) trips = (left + trips.filter { t -> left.none { it.start == t.start } }).sortedByDescending { it.start }
+        return here + left
+    }
+
+    /** ECU odometer: live, else where the latest ride ended (just after key-off that is the one still open). */
+    fun ecuOdo(): Double? = t.odoKm ?: (current ?: trips.firstOrNull())?.let { (it.odoStart ?: return@let null) + it.distanceKm }
+
     /** False if it couldn't be stored (it still shows until the app closes). */
     fun addTrip(ctx: Context, trip: Trip): Boolean {
         trips = listOf(trip) + trips.filter { it.start != trip.start }
-        return TripStore.put(ctx, trip)
+        return TripStore.put(ctx, trip).also { if (it) unsaved -= trip.start else unsaved += trip.start }
     }
     /**
      * The ECU reports the previous ride's exact fuel (F701, 0.01 mL) and distance (F702, 0.1 km) at the next
@@ -96,7 +118,7 @@ object Bike {
 
     fun deleteTrip(ctx: Context, trip: Trip) {
         trips = trips.filter { it.start != trip.start }
-        burned = burned + (trip.start to trip.fuelMl)
+        burned = burned + (trip.start to trip.fuelMl); unsaved -= trip.start
         TripStore.delete(ctx, trip)
     }
     fun rateTrip(ctx: Context, trip: Trip, stars: Int) {
@@ -128,6 +150,14 @@ data class Parking(val time: Long, val lat: Double?, val lon: Double?)
 object TripStore {
     private fun file(ctx: Context) = File(ctx.filesDir, "trips.json")
 
+    /** The last [load] failed: what is on screen isn't the whole history. */
+    var loadFailed = false; private set
+    private fun state(ctx: Context) = ctx.getSharedPreferences("rides", Context.MODE_PRIVATE)
+    /** A damaged database was set aside, and neither a restore nor the rider has settled that yet. */
+    fun damaged(ctx: Context) = state(ctx).getBoolean("damaged", false)
+    fun markDamaged(ctx: Context) { state(ctx).edit().putBoolean("damaged", true).commit() }
+    fun acceptLoss(ctx: Context) { state(ctx).edit().remove("damaged").apply() }
+
     /** Newest first. Moves rides from the old trips.json over once and keeps that file as trips.json.old. */
     fun load(ctx: Context): List<Trip> {
         val old = file(ctx).takeIf { it.exists() }?.let { read(it) }.orEmpty()
@@ -136,7 +166,7 @@ object TripStore {
             if (old.isNotEmpty()) db.transact { old.forEach { RideDb.put(db, it) } }
             file(ctx).let { if (it.exists()) it.renameTo(File(it.path + ".old")) }
             RideDb.all(db)
-        }.getOrElse { android.util.Log.e("OYC-Rides", "load failed", it); old }
+        }.also { loadFailed = it.isFailure }.getOrElse { android.util.Log.e("OYC-Rides", "load failed", it); old }
     }
 
     /** Adds or updates one ride. False if it couldn't be written (disk full). */
@@ -146,7 +176,7 @@ object TripStore {
     /** Removes the ride; only its start time and fuel stay, for the tank estimate. */
     fun delete(ctx: Context, trip: Trip) {
         val db = RideDb.of(ctx)
-        db.transact { db.delete("rides", "start = ?", arrayOf(trip.start.toString())); RideDb.putBurned(db, trip.start, trip.fuelMl) }
+        db.transact { for (t in listOf("rides", RideDb.OPEN)) db.delete(t, "start = ?", arrayOf(trip.start.toString())); RideDb.putBurned(db, trip.start, trip.fuelMl) }
     }
 
     fun burned(ctx: Context) = runCatching { RideDb.burned(RideDb.of(ctx)) }.getOrDefault(emptyMap())
@@ -158,6 +188,7 @@ object TripStore {
             db.delete("rides", null, null); db.delete("burned", null, null)
             trips.forEach { RideDb.put(db, it) }; burned.forEach { (start, ml) -> RideDb.putBurned(db, start, ml) }
         }
+        acceptLoss(ctx)
     }
 
     /** A file that can't be read is kept as trips.json.bad-<time>, so the next save doesn't overwrite the only copy. */
@@ -186,18 +217,28 @@ object TripStore {
         })
     }
 
-    /** The ride in progress, rewritten every 30 s so a killed app (ANR, OOM) still keeps it. null = ride ended. */
-    fun checkpoint(ctx: Context, trip: Trip?) {
-        runCatching {
-            val db = RideDb.of(ctx)
-            db.transact { db.delete(RideDb.OPEN, null, null); if (trip != null) RideDb.put(db, trip, RideDb.OPEN) }
-        }.onFailure { android.util.Log.e("OYC-Rides", "checkpoint failed", it) }
+    /** The ride in progress, rewritten every 30 s so a killed app (ANR, OOM) still keeps it. Rides that couldn't be saved wait here too. */
+    fun checkpoint(ctx: Context, trip: Trip) {
+        runCatching { RideDb.put(RideDb.of(ctx), trip, RideDb.OPEN) }.onFailure { android.util.Log.e("OYC-Rides", "checkpoint failed", it) }
     }
 
-    /** A checkpoint left behind by a killed process, deleted once read. */
-    fun takeCheckpoint(ctx: Context): Trip? {
-        val old = File(ctx.filesDir, "ride.json") // from versions before the database
-        val fromFile = if (old.exists()) runCatching { fromJson(JSONArray(old.readText())).firstOrNull() }.getOrNull().also { old.delete() } else null
-        return runCatching { RideDb.all(RideDb.of(ctx), RideDb.OPEN).firstOrNull() }.getOrNull()?.also { checkpoint(ctx, null) } ?: fromFile
+    /** That ride is saved, or wasn't worth keeping. */
+    fun endCheckpoint(ctx: Context, start: Long) {
+        runCatching { RideDb.of(ctx).delete(RideDb.OPEN, "start = ?", arrayOf(start.toString())) }.onFailure { android.util.Log.e("OYC-Rides", "checkpoint not removed", it) }
     }
+
+    /** Moves waiting rides into the history and returns them; one that still can't be saved keeps waiting. Not while a ride is recorded. */
+    fun recover(ctx: Context): List<Trip> = runCatching {
+        val old = File(ctx.filesDir, "ride.json") // from versions before the database
+        if (old.exists()) {
+            runCatching { fromJson(JSONArray(old.readText())).firstOrNull() }.getOrNull()?.let { RideDb.put(RideDb.of(ctx), it, RideDb.OPEN) }
+            old.delete()
+        }
+        val db = RideDb.of(ctx)
+        RideDb.all(db, RideDb.OPEN).filter { t ->
+            // Already in the history: that copy is complete and may carry a rating.
+            val known = android.database.DatabaseUtils.queryNumEntries(db, "rides", "start = ?", arrayOf(t.start.toString())) > 0
+            (known || put(ctx, t)).also { if (it) endCheckpoint(ctx, t.start) } && !known
+        }
+    }.onFailure { android.util.Log.e("OYC-Rides", "recovery failed", it) }.getOrDefault(emptyList())
 }

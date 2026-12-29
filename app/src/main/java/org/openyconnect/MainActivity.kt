@@ -553,8 +553,7 @@ class MainActivity : ComponentActivity() {
 
     private fun startLink(quiet: Boolean = false) {
         // BikeLink scans (first pairing) and connects: both throw SecurityException without the permission.
-        if (listOf(Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_SCAN)
-                .any { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }) {
+        if (!BikeService.allowed(this)) {
             toast("Allow \"Nearby devices\" for OpenYConnect in app settings")
             // Once denied twice Android stops asking, so take a tapped Connect straight to the app's settings page.
             if (!quiet) startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
@@ -562,8 +561,7 @@ class MainActivity : ComponentActivity() {
             return
         }
         if (!prefs.contains("qr")) return toast("Scan the QR code first")
-        prefs.edit().putBoolean("autoConnect", true).apply()
-        BikeService.start(this)
+        BikeService.connectByRider(this)
         val bt = getSystemService(android.bluetooth.BluetoothManager::class.java).adapter
         if (bt?.isEnabled != true) enableBt.launch(Intent(android.bluetooth.BluetoothAdapter.ACTION_REQUEST_ENABLE))
         else if (!quiet) toast("Connecting. Switch the ignition on.")
@@ -575,8 +573,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun stopLink() {
-        prefs.edit().putBoolean("autoConnect", false).apply()
-        BikeService.stop(this)
+        BikeService.stopByRider(this)
         toast("Disconnected. Tap Connect to reconnect.")
     }
 

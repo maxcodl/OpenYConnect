@@ -21,6 +21,8 @@ object Backup {
     fun wallpaper(ctx: Context) = File(ctx.filesDir, "wallpaper.jpg")
 
     fun export(ctx: Context, full: Boolean): String {
+        // An empty or partial history must not pass for a good backup.
+        check(!full || !TripStore.loadFailed) { "Your rides couldn't be read" }
         val o = JSONObject().put("app", APP).put("version", VERSION).put("type", if (full) "full" else "settings")
             .put("created", System.currentTimeMillis())
         o.put("prefs", prefsToJson(ctx.getSharedPreferences("bike", Context.MODE_PRIVATE)) { full || !isPairing(it) })

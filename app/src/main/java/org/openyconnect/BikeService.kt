@@ -34,6 +34,19 @@ class BikeService : Service(), BikeLink.Listener {
         /** Link back within this = same ride (dropout, or a quick key-off at a shop). */
         private const val RIDE_GRACE_MS = 3 * 60_000L
         private val VIN = Regex("""F190\[[^]]*]""")
+        /** The log from before this start, oldest first. Older versions wrote the VIN into it: hidden here, in the files too. */
+        fun restoreLog(dir: java.io.File): String = listOf("log.1.txt", "log.txt").map { java.io.File(dir, it) }.filter { it.exists() }.joinToString("") { f ->
+            val was = runCatching { f.readText() }.getOrDefault("")
+            was.replace(VIN, "F190[hidden]").also { if (it != was) runCatching { f.writeText(it) } }
+        }
+
+        /** Connecting and scanning throw without these. */
+        fun allowed(ctx: Context) = listOf(Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_SCAN)
+            .all { ctx.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
+        /** The rider's Connect and Stop, on the phone or in the car. [AutoStart] and the app's start follow the last choice. */
+        fun connectByRider(ctx: Context) { autoConnect(ctx, true); start(ctx) }
+        fun stopByRider(ctx: Context) { autoConnect(ctx, false); stop(ctx) }
+        private fun autoConnect(ctx: Context, on: Boolean) = ctx.getSharedPreferences("bike", MODE_PRIVATE).edit().putBoolean("autoConnect", on).apply()
         private const val PAUSE = "org.openyconnect.PAUSE"
         private const val RESUME = "org.openyconnect.RESUME"
         private val logDisk = java.util.concurrent.Executors.newSingleThreadExecutor() // one per process; never shut down
@@ -175,12 +188,12 @@ class BikeService : Service(), BikeLink.Listener {
             Bike.running = true
             Bike.load(this)
             // Up to ~8 MB of old log: read off the main thread, then put it in front of whatever was logged meanwhile.
-            if (Bike.log.isEmpty()) Thread {
-                val old = listOf("log.1.txt", "log.txt").map { java.io.File(filesDir, it) }.filter { it.exists() }
-                    .joinToString("") { runCatching { it.readText() }.getOrDefault("") }
+            // On the log's own thread, so no line is written while the files are read or cleaned.
+            if (Bike.log.isEmpty()) logDisk.execute {
+                val old = restoreLog(filesDir)
                 main.post { Bike.log.insert(0, old); Bike.logTick++ }
-            }.start()
-            TripStore.takeCheckpoint(this)?.let { if (!Bike.addTrip(this, it)) TripStore.checkpoint(this, it); onLog("Recovered unsaved ride from ${Date(it.start)}") }
+            }
+            recoverRides()
             registerReceiver(btState, android.content.IntentFilter(android.bluetooth.BluetoothAdapter.ACTION_STATE_CHANGED))
             Notify.onEvent = { m -> main.post { onLog(m) } }
             connect()
@@ -263,7 +276,7 @@ class BikeService : Service(), BikeLink.Listener {
     /** Link lost: parks the bike and resets live values, but leaves the ride open. */
     private fun endLink() {
         logDisk.execute { runCatching { RawLog.of(this).close() } }
-        motion?.stop { logDisk.execute { runCatching { MotionLog.store(this).close() } } }; motion = null
+        stopMotion()
         stopPhone()
         // Key-off = parked. A fix older than 5 min (lost GPS indoors) would point somewhere else.
         if (authorized) {
@@ -274,6 +287,23 @@ class BikeService : Service(), BikeLink.Listener {
         }
         Bike.t = Telemetry(); tele = Telemetry()
     }
+
+    private var recording = false // whether [motion] saves what it reads
+
+    /** Runs the motion sensors for finding bumps and for the raw recording, following both switches even mid-ride. */
+    private fun motion(engineOn: Boolean) {
+        val raw = RawLog.enabled(this)
+        if (motion != null && (raw != recording || !raw && !prefs.getBoolean("findBumps", true))) stopMotion()
+        if (!engineOn || motion != null || !raw && !prefs.getBoolean("findBumps", true)) return
+        recording = raw
+        val save = { ms: Long, block: ByteArray -> if (RawLog.enabled(this)) logDisk.execute { runCatching { MotionLog.store(this).add(ms, block) } } }
+        motion = MotionLog(this, save.takeIf { raw }) { ms, peak -> main.post { if (prefs.getBoolean("findBumps", true)) recorder?.bump(ms, peak) } }
+    }
+
+    private fun stopMotion() { motion?.stop { logDisk.execute { runCatching { MotionLog.store(this).close() } } }; motion = null }
+
+    /** Only while no ride is recorded. */
+    private fun recoverRides() = Bike.recover(this).forEach { onLog("Recovered unsaved ride from ${Date(it.start)}") }
 
     /** Keeps the ride open for [RIDE_GRACE_MS] in case the link comes back; on disk too, in case the app is killed meanwhile. */
     private fun holdRide() {
@@ -289,10 +319,11 @@ class BikeService : Service(), BikeLink.Listener {
     private fun finishRide() {
         main.removeCallbacks(gapTimer); gap.close()
         val ride = recorder?.takeIf { it.worthKeeping }?.snapshot(withTrace = true)
-        // Not stored (disk full)? Then the checkpoint stays, to be recovered at the next start.
-        if (ride == null || Bike.addTrip(this, ride)) TripStore.checkpoint(this, null) else onLog("⚠ Ride could not be saved")
+        // Not stored (disk full)? Then it waits as a checkpoint, tried again after the next ride and at the next start.
+        if (ride != null) { if (Bike.addTrip(this, ride)) TripStore.endCheckpoint(this, ride.start) else { TripStore.checkpoint(this, ride); onLog("⚠ Ride could not be saved") } }
         lowFuelWarned = false; health = HealthWatch()
         recorder = null; Bike.current = null; lastCheckpoint = 0
+        recoverRides()
         if (ride != null) AutoBackup.run(this)
     }
 
@@ -358,7 +389,7 @@ class BikeService : Service(), BikeLink.Listener {
      * "serviceAlerted" (written only here) keeps the last level per item; a service lowers it, re-arming the alert.
      */
     private fun checkService() {
-        val odo = org.openyconnect.ui.ecuOdo()?.let { OdoCal.shown(it, OdoCal.parse(prefs.getString("odoCal", "") ?: "")) } ?: return
+        val odo = Bike.ecuOdo()?.let { OdoCal.shown(it, OdoCal.parse(prefs.getString("odoCal", "") ?: "")) } ?: return
         val items = Maintenance.load(prefs.getString("service", "") ?: "", prefs.getFloat("oilOdo", -1f).toDouble(),
             prefs.getInt("oilDay", 0), prefs.getInt("oilEveryKm", 3000), prefs.getInt("oilEveryMonths", 6), Bike.model.service)
         val today = java.time.LocalDate.now().toEpochDay()
@@ -445,9 +476,7 @@ class BikeService : Service(), BikeLink.Listener {
                 }
                 val r = recorder ?: TripRecorder(now).also { recorder = it }
                 r.sample(tele, now)
-                if (tele.engineOn && motion == null && RawLog.enabled(this)) motion = MotionLog(this) { ms, block ->
-                    if (RawLog.enabled(this)) logDisk.execute { runCatching { MotionLog.store(this).add(ms, block) } }
-                }
+                motion(tele.engineOn)
                 health.check(tele, now).forEach(::alert)
                 if (now - currentPublished >= 1000) { currentPublished = now; Bike.current = r.snapshot(now) }
                 if (now - lastCheckpoint > 30_000 && r.worthKeeping) {

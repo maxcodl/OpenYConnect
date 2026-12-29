@@ -3,6 +3,7 @@ package org.openyconnect.car
 import android.app.Presentation
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.pm.ApplicationInfo
 import android.graphics.Rect
 import android.hardware.display.DisplayManager
@@ -23,6 +24,8 @@ import androidx.car.app.validation.HostValidator
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -76,14 +79,15 @@ private class DashScreen(car: CarContext) : Screen(car) {
     override fun onGetTemplate(): Template {
         val running = Bike.running
         return NavigationTemplate.Builder().setActionStrip(ActionStrip.Builder().addAction(
-            Action.Builder().setTitle(if (running) "Stop" else "Connect").setOnClickListener { if (running) BikeService.stop(carContext) else connect() }.build()
+            Action.Builder().setTitle(if (running) "Stop" else "Connect").setOnClickListener { if (running) BikeService.stopByRider(carContext) else connect() }.build()
         ).build()).build()
     }
 
     private fun connect() {
         val msg = if (!carContext.getSharedPreferences("bike", Context.MODE_PRIVATE).contains("qr")) "Pair your bike in the phone app first"
+            else if (!BikeService.allowed(carContext)) "Allow \"Nearby devices\" for OpenYConnect on your phone"
             // Android may refuse to start the link while the app is in the background.
-            else if (runCatching { BikeService.start(carContext) }.isSuccess) "Connecting. Switch the ignition on."
+            else if (runCatching { BikeService.connectByRider(carContext) }.isSuccess) "Connecting. Switch the ignition on."
             else "Open OpenYConnect on your phone to connect"
         CarToast.makeText(carContext, msg, CarToast.LENGTH_LONG).show()
     }
@@ -105,11 +109,18 @@ private class DashSurface(private val car: CarContext, private val session: Dash
         val d = car.getSystemService(DisplayManager::class.java).createVirtualDisplay("OpenYConnect dash", c.width, c.height, c.dpi, surface, 0) ?: return
         display = d
         shown = Presentation(car, d.display).apply {
-            val settings = Settings(car.getSharedPreferences("bike", Context.MODE_PRIVATE))
+            val prefs = car.getSharedPreferences("bike", Context.MODE_PRIVATE)
+            val settings = Settings(prefs)
             val view = ComposeView(context)
             // Compose looks for these on the window's root view.
             for (v in listOf(window!!.decorView, view)) { v.setViewTreeLifecycleOwner(session); v.setViewTreeSavedStateRegistryOwner(session) }
             view.setContent {
+                LaunchedEffect(Bike.modelCode) { settings.reload() } // first connect tells us the model
+                DisposableEffect(Unit) { // changes made on the phone
+                    val changed = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> settings.reload() }
+                    prefs.registerOnSharedPreferenceChangeListener(changed)
+                    onDispose { prefs.unregisterOnSharedPreferenceChangeListener(changed) }
+                }
                 OpenYTheme(settings) {
                     AppBackground({ null }) {
                         val r = free; val (w, h) = size

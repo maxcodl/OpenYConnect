@@ -29,8 +29,8 @@ object AutoBackup {
 
     fun due(now: Long, last: Long) = now - last >= EVERY_MS || last > now
 
-    /** Automatic backups beyond the newest [KEEP]; never any other file in the folder. */
-    fun expired(names: List<String>): List<String> = names.filter(NAME::matches).sortedDescending().drop(KEEP)
+    /** Automatic backups beyond the newest [KEEP]; never any other file in the folder. [keepAll]: the older ones may be the only copy of lost rides. */
+    fun expired(names: List<String>, keepAll: Boolean = false): List<String> = if (keepAll) emptyList() else names.filter(NAME::matches).sortedDescending().drop(KEEP)
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("autobackup", Context.MODE_PRIVATE)
     fun folder(ctx: Context): Uri? = prefs(ctx).getString("folder", null)?.let(Uri::parse)
@@ -92,7 +92,7 @@ object AutoBackup {
             val files = HashMap<String, String>()
             cr.query(DocumentsContract.buildChildDocumentsUriUsingTree(tree, dirId), arrayOf(Document.COLUMN_DISPLAY_NAME, Document.COLUMN_DOCUMENT_ID), null, null, null)
                 ?.use { while (it.moveToNext()) files[it.getString(0)] = it.getString(1) }
-            expired(files.keys.toList()).forEach { DocumentsContract.deleteDocument(cr, DocumentsContract.buildDocumentUriUsingTree(tree, files.getValue(it))) }
+            expired(files.keys.toList(), keepAll = TripStore.damaged(ctx)).forEach { DocumentsContract.deleteDocument(cr, DocumentsContract.buildDocumentUriUsingTree(tree, files.getValue(it))) }
         }
     }
 }
