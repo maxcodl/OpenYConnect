@@ -252,11 +252,15 @@ fun MapDialog(routes: List<Leg>, title: String, units: Units, onClose: () -> Uni
 /** Slow to fast, one per speed band ([org.openyconnect.protocol.Usage.band]); the speed chart uses the same. */
 val SPEED_COLORS = listOf(0xFF4C8DFF, 0xFF2EC4D6, 0xFF4CC66B, 0xFFF2C744, 0xFFFF7A3D, 0xFFF0453A).map { androidx.compose.ui.graphics.Color(it) }
 
+/** Not in a ride's own events: places from [org.openyconnect.protocol.Patterns.spots]. */
+const val REPEAT_BUMP = 100
+
 /** Strong braking and acceleration ([org.openyconnect.protocol.JoltWatch]) and bumps ([org.openyconnect.protocol.BumpWatch]) on the map: kind to colour and name. */
 val EVENT_MARKS = mapOf(
     org.openyconnect.protocol.JoltWatch.BRAKE to (androidx.compose.ui.graphics.Color(0xFFFF4FA3) to "Strong braking"),
     org.openyconnect.protocol.JoltWatch.ACCEL to (androidx.compose.ui.graphics.Color(0xFF7C4DFF) to "Strong acceleration"),
-    org.openyconnect.protocol.JoltWatch.BUMP to (androidx.compose.ui.graphics.Color(0xFF8D5524) to "Possible bump"))
+    org.openyconnect.protocol.JoltWatch.BUMP to (androidx.compose.ui.graphics.Color(0xFF8D5524) to "Possible bump"),
+    REPEAT_BUMP to (androidx.compose.ui.graphics.Color(0xFFD50000) to "Bump on several rides"))
 
 /** "● 2 Strong braking" per kind that occurs in [kinds]. */
 @Composable

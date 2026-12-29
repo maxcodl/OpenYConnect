@@ -5,7 +5,7 @@ import kotlin.math.abs
 /**
  * What the recorded rides say about riding and the scooter. Everything is learned on the phone from its own rides, and
  * again from scratch whenever they change: small least-squares models of how much fuel and engine load a moment needs,
- * given speed and acceleration. Checked on 11 Aerox 155 rides (25 km), each hidden from the model that judged it: fuel
+ * given speed and acceleration. For fuel, boosted trees ([Boost]) compete with the formula, and the better one is used. Checked on 11 Aerox 155 rides (25 km), each hidden from the model that judged it: fuel
  * was 7 % off on average for rides over 1 km, against 10 % when going by distance alone.
  */
 object Insights {
@@ -32,6 +32,13 @@ object Insights {
         val watching: Boolean,
         /** Distance still to ride before that. */
         val learnKm: Double,
+        /** Kinds of riding, slowest first; null until they can be told apart. */
+        val styles: List<Patterns.Style>? = null,
+        val spots: List<Patterns.Spot> = emptyList(),
+        /** Average miss of the formula and of boosted trees ([Boost]) on hidden rides; null with too few rides. */
+        val formulaError: Double? = null, val treesError: Double? = null,
+        /** Whether [fuelVsUsual] comes from the trees. */
+        val byTrees: Boolean = false,
     )
 
     const val LEARN_KM = 200.0
@@ -40,12 +47,14 @@ object Insights {
     private const val MIN_RIDE_KM = 1.0
     private const val MIN_RIDES = 5
     private const val MAX_ERROR = 0.12
+    private const val CLEARLY = 0.85
+    private const val LEAD = 0.01
     private const val RECENT = 3
     private const val BASE_RIDES = 10
     private const val WARM_C = 70
 
     /** The engine running between two trace rows; [v] m/s, [a] m/s², [ml] fuel per second. */
-    private class Step(val dt: Double, val v: Double, val a: Double, val ml: Double, val load: Double, val warm: Boolean, val coolant: Int, val volts: Double) {
+    internal class Step(val dt: Double, val v: Double, val a: Double, val ml: Double, val load: Double, val warm: Boolean, val coolant: Int, val volts: Double) {
         private val x = v / 10
         val fuelX get() = doubleArrayOf(1.0, x, x * x * x, maxOf(a, 0.0) * x, maxOf(-a, 0.0) * x)
         val loadX get() = doubleArrayOf(1.0, x, x * x, maxOf(a, 0.0) * x, maxOf(-a, 0.0) * x)
@@ -53,7 +62,7 @@ object Insights {
         val fair get() = warm && v > 2
     }
 
-    private fun steps(t: Trip): List<Step> = t.trace.zipWithNext().mapNotNull { (p, q) ->
+    internal fun steps(t: Trip): List<Step> = t.trace.zipWithNext().mapNotNull { (p, q) ->
         val dt = (q[0] - p[0]).toDouble()
         if (p.size <= Trip.FUEL || dt !in 0.5..5.0 || p[Trip.RPM] == 0 || q[Trip.RPM] == 0) return@mapNotNull null
         fun mid(c: Int) = (p[c] + q[c]) / 2.0
@@ -71,16 +80,26 @@ object Insights {
     }
 
     fun report(trips: List<Trip>): Report {
-        val rides = trips.sortedByDescending { it.start }.take(MAX_RIDES).reversed().map { it to steps(it) }.filter { it.second.isNotEmpty() }
+        val latest = trips.sortedByDescending { it.start }.take(MAX_RIDES).reversed()
+        val rides = latest.map { it to steps(it) }.filter { it.second.isNotEmpty() }
         val km = rides.sumOf { it.first.distanceKm }
         // Each ride is judged by a model that learned from all the others.
-        val long = rides.filter { it.first.distanceKm >= MIN_RIDE_KM }
-        val off = Model(rides.map { it.second }, { it.fuelX }, { it.ml }).let { m -> rides.mapIndexedNotNull { i, (t, s) -> if (t.distanceKm < MIN_RIDE_KM) null else m.off(s, i)?.let { t.start to it } }.toMap() }
-        val error = off.values.map(::abs).average().takeIf { long.size >= MIN_RIDES && it <= MAX_ERROR }
+        val long = rides.indices.filter { rides[it].first.distanceKm >= MIN_RIDE_KM }
+        fun judge(off: (Int) -> Double?) = long.mapNotNull { i -> off(i)?.let { rides[i].first.start to it } }.toMap()
+        fun miss(off: Map<Long, Double>) = if (long.size < MIN_RIDES) null else off.values.map(::abs).average()
+        val data = rides.map { it.second }
+        val formula = Model(data, { it.fuelX }, { it.ml }).let { m -> judge { m.off(data[it], it) } }
+        val trees = Boost(data).let { b -> judge(b::offWithout) }
+        val fErr = miss(formula); val tErr = miss(trees)
+        // A small lead can be luck, so the simpler one stays until it is clearly beaten.
+        val byTrees = fErr != null && tErr != null && tErr < CLEARLY * fErr && fErr - tErr >= LEAD
+        val off = if (byTrees) trees else formula
+        val error = (if (byTrees) tErr else fErr)?.takeIf { it <= MAX_ERROR }
         val fair = rides.map { it.second.filter(Step::fair) }.filter { s -> s.sumOf { it.dt } >= 120 }
         val watching = km >= LEARN_KM && fair.size >= BASE_RIDES + RECENT
         return Report(km, error, if (error == null) emptyMap() else off, best(rides.flatMap { it.second }),
-            if (watching) drifts(fair) else emptyList(), watching, maxOf(0.0, LEARN_KM - km))
+            if (watching) drifts(fair) else emptyList(), watching, maxOf(0.0, LEARN_KM - km),
+            Patterns.styles(latest), Patterns.spots(latest), fErr, tErr, byTrees)
     }
 
     private fun best(all: List<Step>): Best? {

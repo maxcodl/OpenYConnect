@@ -8,13 +8,13 @@ import kotlin.random.Random
 
 class InsightsTest {
     /** A made-up scooter: fuel follows speed and acceleration, times [thirst]. */
-    private fun ride(n: Int, minutes: Int = 10, thirst: Double = 1.0, load: Double = 1.0, coolant: Int = 84, volts: Int = 141, full: Boolean = true): Trip {
+    private fun ride(n: Int, minutes: Int = 10, oddRange: Boolean = false, thirst: Double = 1.0, load: Double = 1.0, coolant: Int = 84, volts: Int = 141, full: Boolean = true): Trip {
         val rnd = Random(n); var v = 0.0; var aim = 10.0
         val trace = ArrayList<IntArray>(); var last = 0.0; var km = 0.0; var ml = 0.0
         for (i in 0..minutes * 30) {
             if (i % 12 == 0) aim = if (rnd.nextInt(6) == 0) 0.0 else rnd.nextDouble(4.0, 16.0)
             v += (aim - v).coerceIn(-2.4, 2.0); val a = (v - last) / 2; last = v
-            val f = (0.095 + 0.011 * v + 0.00005 * v * v * v + 0.024 * maxOf(a, 0.0) * v - 0.012 * maxOf(-a, 0.0) * v).coerceAtLeast(0.02) * thirst
+            val f = (0.095 + 0.011 * v + 0.00005 * v * v * v + 0.024 * maxOf(a, 0.0) * v - 0.012 * maxOf(-a, 0.0) * v).coerceAtLeast(0.02) * thirst * (if (oddRange && v in 6.0..9.0) 3.0 else 1.0)
             km += v * 2 / 1000; ml += f * 2
             val row = intArrayOf(i * 2, Math.round(v * 3.6).toInt(), 1600 + (v * 300).toInt(), coolant, 200, 35, volts, ((25 + 2 * v + 6 * maxOf(a, 0.0)) * load).toInt(), Math.round(f * 360).toInt())
             trace += if (full) row else row.copyOf(4)
@@ -45,6 +45,20 @@ class InsightsTest {
         val r = Insights.report(rides(1..8))
         assertTrue("error ${r.fuelError}", r.fuelError!! < 0.03)
         assertTrue("${r.fuelVsUsual}", r.fuelVsUsual.size == 8 && r.fuelVsUsual.values.all { it in -0.05..0.05 })
+    }
+
+    @Test fun theFormulaStaysWhileTreesAreNoBetter() {
+        val r = Insights.report(rides(1..8))
+        assertEquals(false, r.byTrees); assertEquals(r.formulaError!!, r.fuelError!!, 0.0)
+        assertTrue("${r.treesError}", r.treesError!! < 0.08) // but they learned too
+    }
+
+    @Test fun treesTakeOverWhenTheyAreClearlyBetter() {
+        // Three times as thirsty between 22 and 32 km/h only: no formula in speed and acceleration has that shape.
+        val r = Insights.report((1..12).map { ride(it, minutes = 3 + it, oddRange = true) })
+        assertTrue("trees ${r.treesError} formula ${r.formulaError}", r.byTrees && r.treesError!! < 0.9 * r.formulaError!!)
+        assertEquals(r.treesError!!, r.fuelError!!, 0.0)
+        assertEquals(r.treesError!!, r.fuelVsUsual.values.map { Math.abs(it) }.average(), 1e-9)
     }
 
     @Test fun aThirstyRideStandsOutAndDoesNotTeachItself() {

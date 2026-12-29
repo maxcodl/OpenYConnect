@@ -7,6 +7,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.HourglassTop
 import androidx.compose.material.icons.rounded.Lightbulb
+import androidx.compose.material.icons.rounded.Place
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -19,13 +20,22 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.openyconnect.protocol.Insights
+import org.openyconnect.protocol.JoltWatch
+import org.openyconnect.protocol.Patterns
 import org.openyconnect.protocol.Trip
+import org.osmdroid.util.GeoPoint
 import kotlin.math.abs
+
+/** The last answer and the rides it came from, so opening a tab again doesn't learn everything again. */
+private var learned: Pair<List<Trip>, Insights.Report>? = null
 
 /** Learned from [trips] in the background, again whenever they change. */
 @Composable
 fun rememberInsights(trips: List<Trip>): Insights.Report? =
-    produceState<Insights.Report?>(null, trips) { value = withContext(Dispatchers.Default) { Insights.report(trips) } }.value
+    produceState(learned?.takeIf { it.first === trips }?.second, trips) {
+        value = learned?.takeIf { it.first === trips }?.second
+            ?: withContext(Dispatchers.Default) { Insights.report(trips) }.also { learned = trips to it }
+    }.value
 
 private val DOING = mapOf(
     Insights.Doing.SPEEDING_UP to ("Speeding up" to SPEED_COLORS[4]), Insights.Doing.STEADY to ("Steady riding" to SPEED_COLORS[2]),
@@ -66,11 +76,17 @@ private fun Small(text: String) = Text(text, Modifier.padding(top = 10.dp), styl
 @Composable
 fun InsightsPanel(r: Insights.Report, trips: List<Trip>, u: Units, modifier: Modifier = Modifier) {
     val parts by produceState<List<Insights.Part>?>(null, trips) { value = withContext(Dispatchers.Default) { Insights.split(trips) } }
-    InsightsCard(r, parts ?: return, u, modifier)
+    var map by remember { mutableStateOf<List<Leg>?>(null) }
+    InsightsCard(r, parts ?: return, u, modifier) {
+        // The routes that pass a spot, with the spots as the only marks.
+        val marks = r.spots.map { GeoPoint(it.lat, it.lon) to REPEAT_BUMP }
+        map = trips.filter { t -> t.events.any { it[1] == JoltWatch.BUMP } }.flatMap { it.geo() }.mapIndexed { i, l -> Leg(l.points, l.runs, if (i == 0) marks else emptyList()) }
+    }
+    map?.let { MapDialog(it, "Bumps felt on several rides", u) { map = null } }
 }
 
 @Composable
-fun InsightsCard(r: Insights.Report, parts: List<Insights.Part>, u: Units, modifier: Modifier = Modifier) {
+fun InsightsCard(r: Insights.Report, parts: List<Insights.Part>, u: Units, modifier: Modifier = Modifier, showSpots: () -> Unit = {}) {
     val c = MaterialTheme.colorScheme; val st = LocalStyle.current
     Panel(modifier.fillMaxWidth()) {
         Text("Insights", style = MaterialTheme.typography.titleMedium)
@@ -80,12 +96,36 @@ fun InsightsCard(r: Insights.Report, parts: List<Insights.Part>, u: Units, modif
         Label("Where your fuel goes"); Spacer(Modifier.height(8.dp))
         FuelSplit(parts)
         r.best?.let { Note(Icons.Rounded.Lightbulb, c.primary, bestText(it, u)) }
+        r.styles?.let { StyleList(it, u) }
+        if (r.spots.isNotEmpty()) {
+            Note(Icons.Rounded.Place, st.danger, if (r.spots.size == 1) "1 place with a bump on several rides: likely a speed breaker or a pothole."
+                else "${r.spots.size} places with a bump on several rides: likely speed breakers or potholes.")
+            TextButton(showSpots, Modifier.align(Alignment.End)) { Text("Show on map") }
+        }
         if (!r.watching) Note(Icons.Rounded.HourglassTop, c.onSurfaceVariant,
             if (r.learnKm > 0) "Learning what's normal for your ${vehicleWord().lowercase()}: %.0f of %.0f %s. After that, lasting changes in fuel use, engine load, coolant or battery show up here.".format(u.dist(r.knownKm), u.dist(Insights.LEARN_KM), u.distLabel)
             else "Learning what's normal for your ${vehicleWord().lowercase()}: a few more rides needed.")
         else if (r.drifts.isEmpty()) Note(Icons.Rounded.CheckCircle, st.good, "No lasting change in fuel use, engine load, coolant or battery.")
+        if (r.formulaError != null && r.treesError != null) Small("Two models guess the fuel of rides they haven't seen. Formula: %.1f%% off on average. Boosted trees: %.1f%% off. In use: %s."
+            .format(r.formulaError * 100, r.treesError * 100, if (r.byTrees) "the trees" else "the formula"))
         Small("Learned on this phone from %.0f %s of your rides. Nothing is sent anywhere.".format(u.dist(r.knownKm), u.distLabel))
     }
+}
+
+/** The kinds of riding the phone found by itself. */
+@Composable
+private fun StyleList(styles: List<Patterns.Style>, u: Units) {
+    Spacer(Modifier.height(16.dp))
+    Label("How you ride"); Spacer(Modifier.height(6.dp))
+    styles.forEach { s ->
+        Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(if (s.standing > 0.5) "Mostly standing" else "Around %.0f %s".format(u.speed(s.kmh), u.speedLabel), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+            Text("%.0f %s".format(u.econ(s.kmPerL) ?: 0.0, u.econLabel), style = MaterialTheme.typography.bodyMedium)
+            Text(pct(s.time) + " of time", Modifier.width(92.dp), style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.End)
+        }
+    }
+    Small("Groups the phone found in your riding by itself, minute by minute. Speeds are averages, stops included.")
 }
 
 private fun bestText(b: Insights.Best, u: Units): String {
